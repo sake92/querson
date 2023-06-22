@@ -19,10 +19,11 @@ def parseQSMap(queryStringMap: QueryStringMap): QueryStringData = {
   fromInternal(qsInternal)
 }
 
-private def fromInternal(fdi: QueryStringInternal): QueryStringData = fdi match
-  case QueryStringInternal.Simple(value) => QueryStringData.Simple(value)
-  case QueryStringInternal.Obj(values)   => QueryStringData.Obj(values.view.mapValues(fromInternal).toMap)
+private def fromInternal(qsi: QueryStringInternal): QueryStringData = qsi match
+  case QueryStringInternal.Simple(value)       => QueryStringData.Simple(value)
+  case QueryStringInternal.Obj(values)         => QueryStringData.Obj(values.view.mapValues(fromInternal).toMap)
   case QueryStringInternal.Sequence(valuesMap) =>
+    // TODO doesnt work for List[List[T]]
     QueryStringData.Sequence(valuesMap.values.toSeq.flatten.map(fromInternal))
 
 // internal, temporary representation
