@@ -26,6 +26,11 @@ deder exec -t publishLocal                  # publish locally for testing Sharaf
 - Derivation reads case class defaults from the generated `<init>$default$N` methods, so `-Yretain-trees` is not needed; don't reintroduce tree-based default lookups.
 - Use `appended`/`prepended`, not `:+` / `+:`.
 
+## Benchmarks
+
+- SMH benchmarks in `benchmarks/src` (package `ba.sake.querson`), run with `deder exec -m benchmarks-jvm -t microbenchRun -- ...` (or `benchmarks-native`); every source must compile on both platforms.
+- Compare against a base commit with `scala-cli scripts/bench.scala -- compare main [--platform jvm|native]`. See `benchmarks/README.md`.
+
 ## Release
 
 - Tag-based: `./scripts/release.sh <version>` commits, tags and pushes; CI tests and publishes to Sonatype.

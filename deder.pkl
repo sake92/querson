@@ -1,5 +1,7 @@
 amends "https://sake92.github.io/deder/config/v0.24.0/DederProject.pkl"
 
+import "https://sake92.github.io/deder-plugins/config/deder-microbench/early-access/MicrobenchPlugin.pkl" as Microbench
+
 local const versions = new {
   scala = "3.9.0"
   scalaJs = "1.22.0"
@@ -7,6 +9,27 @@ local const versions = new {
   fastparse = "3.1.1"
   scalaJavaTime = "2.7.0"
   munit = "1.3.6"
+  microbench = "1.0.1"
+}
+
+// SMH runs the same JMH-style benchmarks on the JVM and Scala Native.
+local const microbench = new Microbench.MicrobenchPlugin {
+  version = "0.7.1-SNAPSHOT"
+  config {
+    defaults { microbenchVersion = versions.microbench }
+    modules {
+      ["benchmarks-jvm"] { enabled = true }
+      ["benchmarks-native"] { enabled = true }
+    }
+  }
+}
+
+plugins {
+  microbench
+}
+
+repositories {
+  new MavenRepository { url = "https://central.sonatype.com/repository/maven-snapshots/" }
 }
 
 local const publishRepo = if (read?("env:DEDER_VERSION_SNAPSHOT") == "true")
@@ -87,6 +110,25 @@ local const quersonModules =
     }
   }.get
 
+// One set of benchmark sources (benchmarks/src), run on the JVM and Scala Native.
+local const benchmarksJvm = (baseTemplate) {
+  id = "benchmarks-jvm"
+  root = "benchmarks"
+  moduleDeps { quersonModules.jvm }
+  deps { ...microbench.deps() }
+}
+
+local const benchmarksNative = (baseTemplate.asNative()) {
+  id = "benchmarks-native"
+  root = "benchmarks"
+  scalaNativeVersion = versions.scalaNative
+  multithreading = true
+  moduleDeps { quersonModules.native }
+  deps { ...microbench.deps() }
+}
+
 modules {
   ...quersonModules.all
+  benchmarksJvm
+  benchmarksNative
 }
