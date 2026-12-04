@@ -1,0 +1,92 @@
+amends "https://sake92.github.io/deder/config/early-access/DederProject.pkl"
+
+local const versions = new {
+  scala = "3.9.0"
+  scalaJs = "1.22.0"
+  scalaNative = "0.5.13"
+  fastparse = "3.1.1"
+  scalaJavaTime = "2.7.0"
+  munit = "1.3.6"
+}
+
+local const publishRepo = if (read?("env:DEDER_VERSION_SNAPSHOT") == "true")
+  new SonatypeSnapshotRepo { id = "sonatype" }
+else
+  new SonatypeCentralRepo { id = "sonatype" }
+
+local const baseTemplate: ScalaModule = new {
+  scalaVersion = versions.scala
+  publishTo = publishRepo
+  scalacOptions = new Listing<String> {
+    "-deprecation"
+    "-Wunused:all"
+    "-explain"
+  }
+  pomSettings = new {
+    artifactId = "querson"
+    name = "Querson"
+    description = "Sharaf query params library"
+    // Uncomment to publish a local build: deder exec -t publishLocal
+    // version = "0.25.0-LOCAL-SNAPSHOT"
+    groupId = "ba.sake"
+    url = "https://github.com/sake92/querson"
+    licenses {
+      new PomLicense {
+        name = "Apache License 2.0"
+        url = "https://opensource.org/license/apache-2-0"
+      }
+    }
+    developers {
+      new PomDeveloper {
+        id = "sake92"
+        name = "Sakib Hadžiavdić"
+        email = "sakib@sake.ba"
+      }
+    }
+    scm {
+      url = "https://github.com/sake92/querson"
+      connection = "scm:git@github.com:sake92/querson.git"
+    }
+  }
+}
+
+local const quersonModules =
+  new CreateCrossModules {
+    root = "querson"
+    template = (baseTemplate) {
+      deps { "com.lihaoyi::fastparse::\(versions.fastparse)" }
+      publish = true
+    }
+    testTemplate = (baseTemplate.asTest()) {
+      junitXmlReport { enabled = true }
+      deps { "org.scalameta::munit::\(versions.munit)" }
+    }
+    jsTemplate = (template.asJs()) {
+      scalaJsVersion = versions.scalaJs
+      deps {
+        "com.lihaoyi::fastparse::\(versions.fastparse)"
+        "io.github.cquiroz::scala-java-time::\(versions.scalaJavaTime)"
+      }
+      publish = true
+    }
+    jsTestTemplate = (jsTemplate.asTest()) {
+      junitXmlReport { enabled = true }
+      deps { "org.scalameta::munit::\(versions.munit)" }
+    }
+    nativeTemplate = (template.asNative()) {
+      scalaNativeVersion = versions.scalaNative
+      deps {
+        "com.lihaoyi::fastparse::\(versions.fastparse)"
+        "io.github.cquiroz::scala-java-time::\(versions.scalaJavaTime)"
+      }
+      publish = true
+    }
+    nativeTestTemplate = (nativeTemplate.asTest()) {
+      junitXmlReport { enabled = true }
+      deps { "org.scalameta::munit::\(versions.munit)" }
+    }
+  }.get
+
+modules {
+  ...quersonModules.all
+}

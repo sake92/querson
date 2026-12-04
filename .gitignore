@@ -1,0 +1,15 @@
+target/
+*.class
+*.log
+
+.idea/
+.bloop/
+.metals/
+.bsp/
+.vscode/
+.basamake/
+.scala-build/
+
+out/
+.deder/
+.worktrees/
