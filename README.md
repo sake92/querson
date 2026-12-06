@@ -1,4 +1,4 @@
-# Querson :question:
+# Querson
 
 Typed query-string parsing and writing for Scala 3.
 
