@@ -4,8 +4,8 @@ import java.util.concurrent.TimeUnit
 
 import microbench.*
 
-/** Measures failed parses, which collect every error before throwing: invalid values, missing keys, and repeated
-  * values for a single value.
+/** Measures failed parses, which collect every error before throwing: invalid values, missing keys, and repeated values
+  * for a single value.
   */
 @BenchmarkMode(Array(Mode.AverageTime))
 @OutputTimeUnit(TimeUnit.NANOSECONDS)

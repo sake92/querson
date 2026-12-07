@@ -102,7 +102,11 @@ final class other extends scala.annotation.StaticAnnotation
 final class discriminator(name: String) extends scala.annotation.StaticAnnotation
 
 /* exceptions */
-sealed class QuersonException(msg: String) extends Exception(msg)
+
+/** Querson's exceptions have no stack trace: it would point into Querson, not at the cause, which the message names.
+  * Recording it is also slow, especially on Scala Native, where a failed parse would cost hundreds of microseconds.
+  */
+sealed class QuersonException(msg: String) extends Exception(msg, null, true, false)
 
 /** A raw query string that can't be decoded: a malformed percent escape, or too many params */
 final class InvalidQueryStringException private[querson] (msg: String) extends QuersonException(msg)

@@ -62,9 +62,9 @@ Apple M1 Pro, JDK 21.0.13, Node.js 22.23, Scala Native 0.5.13, the settings abov
 |  | `delimited` | 192 | 813 | 367 |
 |  | `other` | 202 | 958 | 463 |
 |  | `empty_default` | 79 | 458 | 217 |
-| `QuersonErrorBenchmark.parse` | `invalid` | 3,101 | 15,584 | 466,084 |
-|  | `missing` | 2,696 | 15,470 | 323,071 |
-|  | `repeated` | 2,700 | 15,289 | 419,523 |
+| `QuersonErrorBenchmark.parse` | `invalid` | 1,042 | 15,330 | 186,921 |
+|  | `missing` | 319 | 15,334 | 62,985 |
+|  | `repeated` | 367 | 14,822 | 161,211 |
 | `QueryStringDecodeBenchmark.decode` | `a=13&b=42` | 88 | 173 | 111 |
 |  | `a=hello%20world&b=x%2By` | 212 | 257 | 186 |
 |  | `a=caf%C3%A9&b=two+words` | 211 | 250 | 199 |

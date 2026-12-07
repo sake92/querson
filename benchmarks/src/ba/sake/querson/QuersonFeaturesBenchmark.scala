@@ -15,9 +15,9 @@ case class FlattenQuery(q: String, @flatten paging: BenchPaging) derives QuerySt
 case class DelimitedQuery(@delimited(",") tags: Seq[String]) derives QueryStringRW
 case class OtherQuery(q: String, @other rest: Map[String, Seq[String]]) derives QueryStringRW
 
-/** Measures the derivation features on decoded query maps: `parse` reads them, `write` writes the value back. Shapes are
-  * a sum type picked by `@type`, a `Map[String, V]` field, a `@flatten` field, a `@delimited` list, an `@other` field
-  * collecting unknown keys, and empty values that fall back to the defaults.
+/** Measures the derivation features on decoded query maps: `parse` reads them, `write` writes the value back. Shapes
+  * are a sum type picked by `@type`, a `Map[String, V]` field, a `@flatten` field, a `@delimited` list, an `@other`
+  * field collecting unknown keys, and empty values that fall back to the defaults.
   */
 @BenchmarkMode(Array(Mode.AverageTime))
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
