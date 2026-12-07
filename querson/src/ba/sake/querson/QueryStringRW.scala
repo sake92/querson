@@ -153,15 +153,12 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   /* collections */
 
-  /** Reads the first value that is not an empty string, so `?opt=` is `None` */
+  /** `None` when there is no value or one empty one (`?opt=`), else reads what `T` reads */
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Option[T]] with {
     private[querson] def parse(path: String, node: QueryNode): Option[T] = node match
-      case v: ValueNode => Option.when(v.value.nonEmpty)(rw.parse(path, v))
-      case s: SeqNode =>
-        var i = 0
-        while i < s.length && s.valueAt(i) == "" do i += 1
-        Option.when(i < s.length)(rw.parse(s"$path[$i]", s(i)))
-      case o: ObjNode => Some(rw.parse(path, o))
+      case _ if QueryNode.isEmpty(node)  => None
+      case s: SeqNode if s.length == 1 => Some(rw.parse(s"$path[0]", s(0)))
+      case other                       => Some(rw.parse(path, other))
 
     private[querson] def write(key: String, value: Option[T], out: QueryStringWriter): Unit =
       value.foreach(v => rw.write(out.itemKey(key, 0), v, out))
@@ -563,7 +560,9 @@ private[querson] final class FromStringRW[T](
     val str = node match
       case v: ValueNode => v.value
       case s: SeqNode =>
-        if s.length == 0 then throw ParsingException(ParseError(path, "missing"))
+        val length = s.length
+        if length == 0 then throw ParsingException(ParseError(path, "missing"))
+        if length > 1 then throw ParsingException(ParseError(path, s"expected one value, got $length values"))
         val value = s.valueAt(0)
         if value == null then QueryStringRW.wrongShape(path, typeName, example, s(0)) else value
       case o: ObjNode => QueryStringRW.wrongShape(path, typeName, example, o)

@@ -60,7 +60,7 @@ class QueryStringParseSuite extends munit.FunSuite {
     Seq[(Map[String, Seq[String]], QuerySimple)](
       (
         Map(
-          "str" -> Seq("text", "this_is_ignored"),
+          "str" -> Seq("text"),
           "strOpt" -> Seq(""), // empty string is considered None !
           "int" -> Seq("42"),
           "uuid" -> Seq(uuid.toString),
@@ -142,7 +142,7 @@ class QueryStringParseSuite extends munit.FunSuite {
     Seq[(Map[String, Seq[String]], QueryNested)](
       (
         Map(
-          "search" -> Seq("text", "this_is_ignored"),
+          "search" -> Seq("text"),
           "p.number" -> Seq("3"),
           "p.size" -> Seq("50")
         ),
@@ -150,7 +150,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       ),
       (
         Map(
-          "search" -> Seq("text", "this_is_ignored"),
+          "search" -> Seq("text"),
           "p[number]" -> Seq("3"),
           "p[size]" -> Seq("50")
         ),
@@ -227,6 +227,20 @@ class QueryStringParseSuite extends munit.FunSuite {
     // several values, one of them empty, are not empty
     val items = intercept[ParsingException]("tags=1&tags=".parseQueryString[(tags: Seq[Int])]())
     assertEquals(items.errors, Seq(ParseError("tags[1]", "expected Int, got \"\"", Some(""))))
+  }
+
+  test("repeated values for a scalar are rejected") {
+    val ex = intercept[ParsingException](
+      "q=a&q=b&page=1&page=1&color=Red&color=Blue&opt=&opt=x&tags=1&tags=2".parseQueryString[
+        (q: String, page: Int, color: Color, opt: Option[Int], tags: Seq[Int])
+      ]()
+    )
+    assertEquals(
+      ex.errors,
+      Seq("q", "page", "color", "opt").map(ParseError(_, "expected one value, got 2 values"))
+    )
+    val nested = intercept[ParsingException]("p.number=1&p.number=2&p.size=3".parseQueryString[QueryNestedDefaults]())
+    assertEquals(nested.errors, Seq(ParseError("p.number", "expected one value, got 2 values")))
   }
 
   test("parseQueryString should throw nice errors") {

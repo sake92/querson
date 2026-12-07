@@ -78,6 +78,9 @@ A missing field uses its constructor default, else `None` for `Option` and an em
 is a default: `"page=".parseQueryString[(page: Option[Int])]()` is `(page = None)`. Without a default it is read as it
 is: an empty `String`, or an error for `Int`.
 
+A single value, like `page: Int` or `opt: Option[Int]`, must not be repeated: `page=1&page=2` is the error
+`page: expected one value, got 2 values`. Keys that no field reads are ignored.
+
 Missing required fields and invalid primitive values throw `ParsingException`, which contains the collected
 `ParseError` values:
 
