@@ -26,21 +26,27 @@ private[querson] object QuersonParser {
   }
 
   private final class SeqBuilder extends SeqNode {
-    // usually one or a few indices, so a linear scan beats a sorted map
-    val slots = mutable.ArrayBuffer.empty[Slot]
+    // Usually one index, kept in `first`; more go to a tree, sorted, at O(log n) each for many (`a[0]&a[1]&...`)
+    private var first: Slot | Null = null
+    private var more: mutable.TreeMap[Int, Slot] | Null = null
     private var items: Array[QueryNode] | Null = null
 
     def slot(index: Int): Slot = {
-      var i = 0
-      while i < slots.length do {
-        val s = slots(i)
-        if s.index == index then return s
-        i += 1
+      val f = first
+      if more != null then more.nn.getOrElseUpdate(index, Slot(index))
+      else if f == null then { val s = Slot(index); first = s; s }
+      else if f.index == index then f
+      else {
+        val tree = mutable.TreeMap(f.index -> f)
+        more = tree
+        tree.getOrElseUpdate(index, Slot(index))
       }
-      val s = Slot(index)
-      slots += s
-      s
     }
+
+    private def slots: Iterator[Slot] =
+      if more != null then more.nn.valuesIterator
+      else if first != null then Iterator.single(first.nn)
+      else Iterator.empty
 
     def length: Int = sealedItems.length
     def apply(i: Int): QueryNode = sealedItems(i)
@@ -51,7 +57,6 @@ private[querson] object QuersonParser {
     // flattened by index on first read, after all keys are inserted
     private def sealedItems: Array[QueryNode] = {
       if items == null then {
-        if slots.length > 1 then slots.sortInPlaceBy(_.index)
         val acc = mutable.ArrayBuffer.empty[QueryNode]
         slots.foreach { slot =>
           slot.simples.foreach(v => acc += ValueNode(v))
@@ -73,7 +78,8 @@ private[querson] object QuersonParser {
   private def insert(root: ObjBuilder, key: String, values: Seq[String]): Unit = {
     val scanner = KeyScanner(key)
     val first = scanner.next()
-    if KeyScanner.index(first) != NotAnIndex then throw QuersonException(s"Key '$key' can not start with an index")
+    if KeyScanner.index(first) != NotAnIndex then
+      throw QuersonException(s"Key '${ParseError.shown(key)}' can not start with an index")
     var obj: ObjBuilder = root
     var name: String = first
     var seq: SeqBuilder | Null = null
@@ -111,10 +117,12 @@ private[querson] object QuersonParser {
   private def objField(key: String, obj: ObjBuilder, name: String): ObjBuilder =
     obj.fields.getOrElseUpdate(name, ObjBuilder()) match
       case o: ObjBuilder => o
-      case _: SeqBuilder => throw QuersonException(s"Unmergeable objects in key '$key': sequence and object")
+      case _: SeqBuilder =>
+        throw QuersonException(s"Unmergeable objects in key '${ParseError.shown(key)}': sequence and object")
 
   private def seqField(key: String, obj: ObjBuilder, name: String): SeqBuilder =
     obj.fields.getOrElseUpdate(name, SeqBuilder()) match
       case s: SeqBuilder => s
-      case _: ObjBuilder => throw QuersonException(s"Unmergeable objects in key '$key': object and sequence")
+      case _: ObjBuilder =>
+        throw QuersonException(s"Unmergeable objects in key '${ParseError.shown(key)}': object and sequence")
 }

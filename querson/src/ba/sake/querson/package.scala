@@ -3,13 +3,11 @@ package ba.sake.querson
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
-val DefaultQuersonConfig = Config(SeqWriteMode.Brackets, ObjWriteMode.Dots)
-
 extension (queryStringMap: Map[String, Seq[String]]) {
 
   /** Parses `T` from decoded query params, where each key maps to its raw values.
     */
-  def parseQueryStringMap[T](using rw: QueryStringRW[T]): T =
+  def parseQueryString[T](using rw: QueryStringRW[T]): T =
     rw.parse("", QueryNode.root(queryStringMap))
 }
 
@@ -20,7 +18,7 @@ extension [T](value: T)(using rw: QueryStringRW[T]) {
     * @param config
     *   Configures how to serialize sequences and nested objects
     */
-  def toQueryStringMap(config: Config = DefaultQuersonConfig): Map[String, Seq[String]] =
+  def toQueryStringMap(config: Config = Config.default): Map[String, Seq[String]] =
     val out = QueryStringWriter(config)
     rw.write("", value, out)
     out.result()
@@ -30,7 +28,7 @@ extension [T](value: T)(using rw: QueryStringRW[T]) {
     * @param config
     *   Configures how to serialize sequences and nested objects
     */
-  def toQueryString(config: Config = DefaultQuersonConfig): String =
+  def toQueryString(config: Config = Config.default): String =
     toQueryStringMap(config).iterator
       .flatMap { (key, values) =>
         val encodedKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString)
@@ -39,13 +37,20 @@ extension [T](value: T)(using rw: QueryStringRW[T]) {
       .mkString("&")
 }
 
-case class Config(seqWriteMode: SeqWriteMode, objWriteMode: ObjWriteMode) {
-  def withSeqBrackets = copy(seqWriteMode = SeqWriteMode.Brackets)
-  def withSeqNoBrackets = copy(seqWriteMode = SeqWriteMode.NoBrackets)
-  def withSeqEmptyBrackets = copy(seqWriteMode = SeqWriteMode.EmptyBrackets)
+/** How to write sequences and nested objects */
+case class Config(seqWriteMode: SeqWriteMode = SeqWriteMode.Brackets, objWriteMode: ObjWriteMode = ObjWriteMode.Dots) {
+  def withSeqBrackets: Config = copy(seqWriteMode = SeqWriteMode.Brackets)
+  def withSeqNoBrackets: Config = copy(seqWriteMode = SeqWriteMode.NoBrackets)
+  def withSeqEmptyBrackets: Config = copy(seqWriteMode = SeqWriteMode.EmptyBrackets)
 
-  def withObjBrackets = copy(objWriteMode = ObjWriteMode.Brackets)
-  def withObjDots = copy(objWriteMode = ObjWriteMode.Dots)
+  def withObjBrackets: Config = copy(objWriteMode = ObjWriteMode.Brackets)
+  def withObjDots: Config = copy(objWriteMode = ObjWriteMode.Dots)
+}
+
+object Config {
+
+  /** Brackets for sequences (`tags[0]`), dots for nested objects (`p.number`) */
+  val default: Config = Config()
 }
 
 enum SeqWriteMode:
@@ -55,29 +60,27 @@ enum ObjWriteMode:
   case Brackets, Dots
 
 /* exceptions */
-sealed class QuersonException(msg: String, cause: Throwable | Null = null) extends Exception(msg, cause)
+sealed class QuersonException(msg: String) extends Exception(msg)
 
-final class ParsingException(val errors: Seq[ParseError])
-    extends QuersonException(
-      "Query string parsing error: " + errors.map(_.text).mkString("; ")
-    )
-object ParsingException {
-  def apply(errors: Seq[ParseError]): ParsingException =
-    new ParsingException(errors)
-  def apply(pe: ParseError): ParsingException =
-    new ParsingException(Seq(pe))
+/** The query params don't fit the expected type. Reports up to 10 errors. */
+final class ParsingException private[querson] (val errors: Seq[ParseError])
+    extends QuersonException("Query string parsing error: " + errors.map(_.text).mkString("; "))
+
+private[querson] object ParsingException {
+  def apply(errors: Seq[ParseError]): ParsingException = new ParsingException(errors)
+  def apply(error: ParseError): ParsingException = new ParsingException(Seq(error))
 }
 
-case class ParseError(
-    path: String,
-    msg: String,
-    value: Option[Any] = None
-) {
-  def withPath(p: String) = copy(path = p)
-  def withValue(v: Any) = copy(value = Some(v))
+/** An invalid or missing value at key `path`, like `p.number` or `tags[1]` */
+case class ParseError(path: String, msg: String, value: Option[Any] = None) {
 
+  /** A message for people; a long value is cut to 100 characters */
   def text: String = value match {
-    case Some(v) => s"Key '$path' with value '$v' $msg"
+    case Some(v) => s"Key '$path' with value '${ParseError.shown(v.toString)}' $msg"
     case None    => s"Key '$path' $msg"
   }
+}
+
+object ParseError {
+  private[querson] def shown(text: String): String = if text.length > 100 then text.take(100) + "..." else text
 }

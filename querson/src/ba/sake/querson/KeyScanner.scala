@@ -1,14 +1,18 @@
 package ba.sake.querson
 
 /** Splits a key like `a[b].c[0][]` into segments `a`, `b`, `c`, `0`, ``. Grammar: `name ( "[" name? "]" | "." name )*`
-  * where a name is one or more characters other than `[`, `]`, `.` and whitespace.
+  * where a name is one or more characters other than `[`, `]`, `.` and whitespace. A key has at most
+  * `KeyScanner.MaxSegments` segments, so a deeply nested key can't exhaust the stack of a recursive type's parser.
   */
 private[querson] final class KeyScanner(key: String) {
   private var pos = 0
+  private var segments = 0
 
   def hasNext: Boolean = pos < key.length
 
-  def next(): String =
+  def next(): String = {
+    segments += 1
+    if segments > KeyScanner.MaxSegments then fail(s"more than ${KeyScanner.MaxSegments} segments")
     if pos == 0 then readName(required = true)
     else
       key.charAt(pos) match
@@ -22,6 +26,7 @@ private[querson] final class KeyScanner(key: String) {
           pos += 1
           name
         case _ => fail("expected '[' or '.'")
+  }
 
   private def readName(required: Boolean): String = {
     val start = pos
@@ -31,10 +36,12 @@ private[querson] final class KeyScanner(key: String) {
   }
 
   private def fail(msg: String): Nothing =
-    throw QuersonException(s"Invalid key '$key' at position $pos: $msg")
+    throw QuersonException(s"Invalid key '${ParseError.shown(key)}' at position $pos: $msg")
 }
 
 private[querson] object KeyScanner {
+
+  val MaxSegments = 32
 
   def isNameChar(c: Char): Boolean = c != '[' && c != ']' && c != '.' && !c.isWhitespace
 

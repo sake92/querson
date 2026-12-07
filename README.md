@@ -22,11 +22,11 @@ val params = Map(
   "q" -> Seq("scala"),
   "page" -> Seq("2"),
   "tags" -> Seq("web", "native")
-).parseQueryStringMap[SearchParams]
+).parseQueryString[SearchParams]
 
 // SearchParams("scala", 2, Seq("web", "native"))
 
-val query = params.toQueryString(DefaultQuersonConfig.withSeqNoBrackets)
+val query = params.toQueryString(Config.default.withSeqNoBrackets)
 // q=scala&page=2&tags=web&tags=native
 ```
 
@@ -76,7 +76,7 @@ val raw = Map(
   "page" -> Seq("2")
 )
 
-val params = raw.parseQueryStringMap[(q: String, page: Int)]
+val params = raw.parseQueryString[(q: String, page: Int)]
 ```
 
 The same extension method works with derived case classes:
@@ -84,7 +84,7 @@ The same extension method works with derived case classes:
 ```scala
 case class SearchParams(q: String, page: Int) derives QueryStringRW
 
-val params = raw.parseQueryStringMap[SearchParams]
+val params = raw.parseQueryString[SearchParams]
 ```
 
 An empty or missing value is used by `Option` as `None`. Missing required fields and invalid primitive values throw
@@ -92,14 +92,18 @@ An empty or missing value is used by `Option` as `None`. Missing required fields
 
 ```scala
 try
-  raw.parseQueryStringMap[SearchParams]
+  raw.parseQueryString[SearchParams]
 catch
   case ex: ParsingException =>
     ex.errors.foreach: error =>
       println(error.text)
 ```
 
-`ParsingException` may contain multiple errors, including nested-field and sequence errors.
+`ParsingException` reports up to 10 errors, including nested-field and sequence errors. Each `ParseError` names the
+key as it appears in the query, like `p.number` or `tags[1]`; its `text` cuts long values to 100 characters.
+
+Invalid keys, keys nested more than 32 levels deep, and keys that mix objects and sequences (`p=1&p.number=2`) throw
+`QuersonException`.
 
 ## Writing
 
@@ -129,23 +133,19 @@ Map(
   "q" -> Seq("scala"),
   "p.number" -> Seq("3"),
   "p.size" -> Seq("50")
-).parseQueryStringMap[SearchParams]
+).parseQueryString[SearchParams]
 
 Map(
   "q" -> Seq("scala"),
   "p[number]" -> Seq("3"),
   "p[size]" -> Seq("50")
-).parseQueryStringMap[SearchParams]
+).parseQueryString[SearchParams]
 ```
 
 Writing defaults to dots for nested objects and brackets for sequences:
 
 ```scala
-val config = DefaultQuersonConfig
-  .withObjDots
-  .withSeqBrackets
-
-SearchParams("scala", Page(3, 50)).toQueryString(config)
+SearchParams("scala", Page(3, 50)).toQueryString()
 // q=scala&p.number=3&p.size=50
 ```
 
@@ -156,9 +156,9 @@ Repeated keys and bracketed keys are supported:
 ```scala
 case class Filters(tags: Seq[String]) derives QueryStringRW
 
-Map("tags" -> Seq("scala", "web")).parseQueryStringMap[Filters]
-Map("tags[]" -> Seq("scala", "web")).parseQueryStringMap[Filters]
-Map("tags[0]" -> Seq("scala"), "tags[1]" -> Seq("web")).parseQueryStringMap[Filters]
+Map("tags" -> Seq("scala", "web")).parseQueryString[Filters]
+Map("tags[]" -> Seq("scala", "web")).parseQueryString[Filters]
+Map("tags[0]" -> Seq("scala"), "tags[1]" -> Seq("web")).parseQueryString[Filters]
 ```
 
 Choose the sequence and object key style with `Config`:
@@ -193,7 +193,7 @@ Named tuples derive and use without a wrapper case class:
 val params = Map(
   "q" -> Seq("scala"),
   "page" -> Seq("2")
-).parseQueryStringMap[(q: String, page: Int)]
+).parseQueryString[(q: String, page: Int)]
 
 params.toQueryString()
 // q=scala&page=2
@@ -205,11 +205,11 @@ Scalar unions and unions of named tuples can be parsed:
 
 ```scala
 val id = Map("id" -> Seq("123"))
-  .parseQueryStringMap[(id: Int | String)]
+  .parseQueryString[(id: Int | String)]
 // (id = 123)
 
 val filter = Map("lastname" -> Seq("Hrnjica"))
-  .parseQueryStringMap[(firstname: String) | (lastname: String)]
+  .parseQueryString[(firstname: String) | (lastname: String)]
 // (lastname = "Hrnjica")
 ```
 
@@ -254,6 +254,19 @@ given QueryStringRW[java.util.Currency] =
 ```
 
 A mapped instance has no default value; add one with `.withDefault(value)`.
+
+Type errors name the type an instance was mapped from ("invalid Int"). Name your own type, and show an example of the
+expected form, with `withName` and `withExample`:
+
+```scala
+case class UserId(value: Int)
+
+given QueryStringRW[UserId] =
+  QueryStringRW[Int].bimap(UserId(_))(_.value).withName("UserId").withExample("42")
+// Key 'id' with value 'abc' invalid UserId, expected like '42'
+```
+
+Dates, times, durations, periods and UUIDs show an example of their format by default.
 
 ## Benchmarks
 
