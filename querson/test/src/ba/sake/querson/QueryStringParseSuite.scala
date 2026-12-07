@@ -22,6 +22,42 @@ class QueryStringParseSuite extends munit.FunSuite {
     assertEquals(parseQSMap(input), expected)
   }
 
+  test("nested keys merge into one query tree") {
+    import QueryStringData.*
+    val input = Map(
+      "a[2]" -> Seq("a2"),
+      "a[0].x" -> Seq("x0"),
+      "a[]" -> Seq("a0"),
+      "a[0][]" -> Seq("n0"),
+      "a[0].y" -> Seq("y0"),
+      "b[k][-1]" -> Seq("minus"),
+      "b[k][]" -> Seq("zero"),
+      "c" -> Seq.empty[String]
+    )
+    val expected = Obj(Map(
+      "a" -> Sequence(Seq(
+        Simple("a0"),
+        Obj(Map("x" -> Sequence(Seq(Simple("x0"))), "y" -> Sequence(Seq(Simple("y0"))))),
+        Sequence(Seq(Simple("n0"))),
+        Simple("a2")
+      )),
+      "b" -> Obj(Map("k" -> Sequence(Seq(Simple("minus"), Simple("zero"))))),
+      "c" -> Sequence(Seq.empty)
+    ))
+    assertEquals(parseQSMap(input), expected)
+  }
+
+  test("parseQSMap should reject keys that mix objects and sequences, or start with an index") {
+    Seq(
+      Map("p" -> Seq("1"), "p.number" -> Seq("3")),
+      Map("p[0]" -> Seq("1"), "p.number" -> Seq("3")),
+      Map("0" -> Seq("1"), "a.b" -> Seq("3")),
+      Map("a b.c" -> Seq("1"))
+    ).foreach { input =>
+      intercept[QuersonException](parseQSMap(input))
+    }
+  }
+
   test("parseQueryStringMap should parse simple key/values") {
     Seq[(QueryStringMap, QuerySimple)](
       (
