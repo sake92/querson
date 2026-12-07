@@ -48,3 +48,5 @@ case class QueryCompanionDefaults(size: Int = QueryCompanionDefaults.DefaultSize
 object QueryCompanionDefaults {
   val DefaultSize = 25
 }
+
+case class QueryMap(filter: Map[String, String], counts: Map[String, Int]) derives QueryStringRW

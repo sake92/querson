@@ -211,6 +211,38 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     private[querson] def typeName: String = "Set"
   }
 
+  /** An object with any keys, `filter.status=open` or `filter[status]=open` */
+  given [V](using vrw: QueryStringRW[V]): QueryStringRW[Map[String, V]] with {
+    private[querson] def parse(path: String, node: QueryNode): Map[String, V] = node match
+      case obj: ObjNode =>
+        val acc = Map.newBuilder[String, V]
+        val errors = ParseErrors()
+        obj.names.foreach { name =>
+          errors.collect {
+            acc += name -> vrw.parse(if path.isEmpty then name else s"$path.$name", obj.get(name).nn)
+          }
+        }
+        errors.throwIfAny()
+        acc.result()
+      case other => wrongShape(path, "Map", null, other)
+
+    private[querson] def write(key: String, values: Map[String, V], out: QueryStringWriter): Unit =
+      values.foreach((k, v) => vrw.write(out.fieldKey(key, mapKey(k)), v, out))
+
+    override private[querson] def default: Option[Map[String, V]] = Some(Map.empty)
+    override private[querson] def matches(node: QueryNode): Boolean = node.isInstanceOf[ObjNode]
+    private[querson] def typeName: String = "Map"
+
+    /** `k`, checked to read back as the same name, not as an index or more segments */
+    private def mapKey(k: String): String =
+      if k.isEmpty || !k.forall(KeyScanner.isNameChar) || KeyScanner.index(k) != KeyScanner.NotAnIndex then
+        throw QuersonException(
+          s"Map key ${quoted(k)} can't be read back: " +
+            "it must not be empty, a number, or contain '.', '[', ']' or whitespace"
+        )
+      k
+  }
+
   private def parseItems[T](path: String, node: QueryNode, expected: String)(using rw: QueryStringRW[T]): Vector[T] =
     node match
       case s: SeqNode =>

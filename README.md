@@ -202,6 +202,23 @@ Available object modes:
 | `ObjWriteMode.Brackets` | `p[number]=3&p[size]=50` |
 | `ObjWriteMode.Dots` | `p.number=3&p.size=50` |
 
+## Maps
+
+A `Map[String, V]` reads an object with any keys, with dot or bracket notation, and is written like a nested object:
+
+```scala
+case class Search(filter: Map[String, String], counts: Map[String, Int]) derives QueryStringRW
+
+"filter.status=open&filter[owner]=me&counts[red]=2".parseQueryString[Search]()
+// Search(Map("status" -> "open", "owner" -> "me"), Map("red" -> 2))
+```
+
+Values can be of any type, including objects and sequences; their errors are reported at the key, like
+`counts.red: expected Int, got "x"`. A missing or empty `Map` is empty.
+
+A key must read back as the same name, so writing a key that is empty, a number (it would read as a sequence index), or
+contains `.`, `[`, `]` or whitespace throws `QuersonException`.
+
 ## Named tuples
 
 Named tuples derive and use without a wrapper case class:
@@ -254,6 +271,7 @@ Querson includes read/write instances for:
 - `Option[T]`
 - `Seq[T]`, `List[T]`, `Vector[T]`
 - `Set[T]`
+- `Map[String, V]`
 - Scala enums and singleton literal types
 
 Add custom types by mapping an existing instance. `bimap(read)(write)` reports an exception thrown by `read` as a
