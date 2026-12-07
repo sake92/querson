@@ -97,8 +97,9 @@ class QueryStringDecodeSuite extends munit.FunSuite {
   }
 
   test("random text survives URLEncoder and full percent-encoding") {
-    // valid Unicode only: URLEncoder writes a lone surrogate as `?`
-    val alphabet = "aZ09 +-._~*!'()%&=?#;/\u0000\u007F\u0080éß†€\uFEFF\uFFFD\uFFFF".map(_.toString) ++ Seq("😀", "\uDBFF\uDFFF")
+    // valid Unicode only: URLEncoder writes a lone surrogate as `?`, or drops it on Scala.js
+    val alphabet =
+      "aZ09 +-._~*!'()%&=?#;/\u0000\u007F\u0080éß†€\uFEFF\uFFFD\uFFFF".map(_.toString) ++ Seq("😀", "\uDBFF\uDFFF")
     val random = new scala.util.Random(42)
     for _ <- 1 to 5000 do {
       val text = Seq.fill(random.nextInt(12))(alphabet(random.nextInt(alphabet.size))).mkString

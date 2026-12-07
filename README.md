@@ -32,20 +32,6 @@ val query = params.toQueryString(Config.default.withSeqNoBrackets)
 
 Querson is used by [Sharaf](https://github.com/sake92/sharaf) and is extracted from its query-parameter implementation.
 
-## Installation
-
-For sbt or Deder:
-
-```scala
-"ba.sake::querson:<version>"
-```
-
-For Scala CLI:
-
-```scala
-//> using dep ba.sake::querson:<version>
-```
-
 ## Deriving `QueryStringRW`
 
 Add `derives QueryStringRW` to a case class or enum:
@@ -130,6 +116,10 @@ Use `toQueryString` to produce a URL-encoded query string:
 val query = SearchParams("Scala web", 2).toQueryString()
 // q=Scala+web&page=2
 ```
+
+Keys and values are encoded like the WHATWG URL standard (browsers' `URLSearchParams`): as UTF-8, with ASCII letters,
+digits and `*-._` kept, a space written as `+`, and everything else as `%XX`. The output is the same on every
+platform; a lone surrogate, which has no UTF-8 form, is written as `�`. `parseQueryString` reads it back unchanged.
 
 Use `toQueryStringMap` when you want raw, unencoded keys and values. Keys follow field declaration order:
 

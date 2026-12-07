@@ -22,17 +22,39 @@ Arguments after `--` are JMH options on both platforms, including `-p shape=flat
 | --- | --- |
 | `QuersonBenchmark` | Case-class parsing (`parse`) and writing (`write`) for flat, nested, indexed and repeated keys. |
 | `QueryStringDecodeBenchmark` | Decoding a raw query string into params (`decode`): plain, escaped, repeated and empty values. |
+| `QueryStringEncodeBenchmark` | Writing a named tuple to a URL-encoded query string (`encode`): plain, spaced, non-ASCII, reserved and emoji text. |
 
 Every source in `src/` must compile on both platforms. SMH needs benchmark methods to return a concrete type
 (`AnyRef`, not `Any`) and benchmark classes to be top-level and not `private`. SMH has no profilers (`-prof`).
 
-These benchmarks moved here from Sharaf; its results up to `6f4d0bf` include them as `ba.sake.sharaf.QuersonBenchmark`
-and `ba.sake.sharaf.QueryParseBenchmark.parseSumQuery`. On an Apple M1 Pro, `parse` for `nested_dot` measured
-1.53 µs on the JVM and 2.92 µs on Native.
+## Latest results
 
-`QueryStringDecodeBenchmark` replaces Sharaf's `UrlQueryBenchmark` (`UrlEncoded.query`, built on `URLDecoder`). On an
-Apple M1 Pro the old decoder took 114–333 ns on the JVM and 242–840 ns on Native, while this one took 65–211 ns and
-107–205 ns.
+Apple M1 Pro, `-f 1 -wi 4 -i 4 -w 1s -r 1s`, ns/op:
+
+| Benchmark | Case | JVM | Native |
+| --- | --- | ---: | ---: |
+| `QuersonBenchmark.parse` | `flat` | 50 | 127 |
+| | `flat_large` | 69 | 159 |
+| | `nested_dot` | 412 | 919 |
+| | `nested_bracket` | 433 | 929 |
+| | `indexed` | 273 | 648 |
+| | `repeated` | 161 | 457 |
+| `QuersonBenchmark.write` | `flat` | 64 | 210 |
+| | `flat_large` | 72 | 231 |
+| | `nested_dot` | 199 | 392 |
+| | `nested_bracket` | 199 | 395 |
+| | `indexed` | 87 | 287 |
+| | `repeated` | 86 | 288 |
+| `QueryStringDecodeBenchmark.decode` | `a=13&b=42` | 80 | 115 |
+| | `a=hello%20world&b=x%2By` | 203 | 192 |
+| | `a=caf%C3%A9&b=two+words` | 210 | 205 |
+| | `a=1&a=2&b=3` | 157 | 176 |
+| | `a=&b=` | 65 | 104 |
+| `QueryStringEncodeBenchmark.encode` | `scala` | 159 | 384 |
+| | `hello world` | 200 | 412 |
+| | `café au lait` | 192 | 439 |
+| | `a&b=c/d?e` | 195 | 441 |
+| | `😀😀` | 206 | 474 |
 
 ## Regressions
 

@@ -1,8 +1,5 @@
 package ba.sake.querson
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-
 extension (queryStringMap: Map[String, Seq[String]]) {
 
   /** Parses `T` from decoded query params, where each key maps to its raw values.
@@ -54,18 +51,14 @@ extension [T](value: T)(using rw: QueryStringRW[T]) {
     rw.write("", value, out)
     out.result()
 
-  /** Serializes `T` to a query string, with keys and values URL encoded.
+  /** Serializes `T` to a query string, with keys and values URL encoded as `application/x-www-form-urlencoded`: UTF-8,
+    * a space as `+`, and only ASCII letters, digits and `*-._` unescaped. A lone surrogate is written as U+FFFD.
     *
     * @param config
     *   Configures how to serialize sequences and nested objects
     */
   def toQueryString(config: Config = Config.default): String =
-    toQueryStringMap(config).iterator
-      .flatMap { (key, values) =>
-        val encodedKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString)
-        values.iterator.map(v => s"$encodedKey=${URLEncoder.encode(v, StandardCharsets.UTF_8.toString)}")
-      }
-      .mkString("&")
+    QueryStringEncoder.encode(toQueryStringMap(config))
 }
 
 /** How to write sequences and nested objects */
