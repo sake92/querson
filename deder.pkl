@@ -11,14 +11,15 @@ local const versions = new {
   microbench = "1.0.1"
 }
 
-// SMH runs the same JMH-style benchmarks on the JVM and Scala Native.
+// SMH runs the same JMH-style benchmarks on the JVM, Scala.js and Scala Native.
 local const microbench = new Microbench.MicrobenchPlugin {
   version = "0.7.1-SNAPSHOT"
   config {
     defaults { microbenchVersion = versions.microbench }
     modules {
-      ["benchmarks-jvm"] { enabled = true }
-      ["benchmarks-native"] { enabled = true }
+      ["benchmarks-jvm-\(versions.scala)"] { enabled = true }
+      ["benchmarks-js-\(versions.scala)"] { enabled = true }
+      ["benchmarks-native-\(versions.scala)"] { enabled = true }
     }
   }
 }
@@ -73,59 +74,57 @@ local const baseTemplate: ScalaModule = new {
   }
 }
 
+// Every test module writes JUnit XML reports and uses munit.
+local const testSettings = new Mixin {
+  junitXmlReport { enabled = true }
+  deps { "org.scalameta::munit::\(versions.munit)" }
+}
+
+// JS and Native have no java.time, so both use scala-java-time.
+local const javaTime = new Mixin {
+  deps { "io.github.cquiroz::scala-java-time::\(versions.scalaJavaTime)" }
+}
+
 local const quersonModules =
   new CreateCrossModules {
     root = "querson"
     template = (baseTemplate) {
       publish = true
     }
-    testTemplate = (baseTemplate.asTest()) {
-      junitXmlReport { enabled = true }
-      deps { "org.scalameta::munit::\(versions.munit)" }
+    testTemplate = baseTemplate.asTest() |> testSettings
+    jsTemplate = (template.asJs() |> javaTime) {
+      scalaJsVersion = versions.scalaJs
+    }
+    jsTestTemplate = jsTemplate.asTest() |> testSettings
+    nativeTemplate = (template.asNative() |> javaTime) {
+      scalaNativeVersion = versions.scalaNative
+    }
+    nativeTestTemplate = nativeTemplate.asTest() |> testSettings
+  }.get
+
+// One set of benchmark sources (benchmarks/src), run on the JVM, Scala.js and Scala Native.
+// asJs/asNative copy moduleDeps, so each platform replaces it with its own querson module.
+local const benchmarkModules =
+  new CreateCrossModules {
+    root = "benchmarks"
+    template = (baseTemplate) {
+      moduleDeps { quersonModules.jvm }
+      deps { ...microbench.deps() }
     }
     jsTemplate = (template.asJs()) {
       scalaJsVersion = versions.scalaJs
-      deps {
-        "io.github.cquiroz::scala-java-time::\(versions.scalaJavaTime)"
-      }
-      publish = true
-    }
-    jsTestTemplate = (jsTemplate.asTest()) {
-      junitXmlReport { enabled = true }
-      deps { "org.scalameta::munit::\(versions.munit)" }
+      moduleDeps = new { quersonModules.js }
     }
     nativeTemplate = (template.asNative()) {
       scalaNativeVersion = versions.scalaNative
-      deps {
-        "io.github.cquiroz::scala-java-time::\(versions.scalaJavaTime)"
-      }
-      publish = true
-    }
-    nativeTestTemplate = (nativeTemplate.asTest()) {
-      junitXmlReport { enabled = true }
-      deps { "org.scalameta::munit::\(versions.munit)" }
+      multithreading = true
+      moduleDeps = new { quersonModules.native }
     }
   }.get
 
-// One set of benchmark sources (benchmarks/src), run on the JVM and Scala Native.
-local const benchmarksJvm = (baseTemplate) {
-  id = "benchmarks-jvm"
-  root = "benchmarks"
-  moduleDeps { quersonModules.jvm }
-  deps { ...microbench.deps() }
-}
-
-local const benchmarksNative = (baseTemplate.asNative()) {
-  id = "benchmarks-native"
-  root = "benchmarks"
-  scalaNativeVersion = versions.scalaNative
-  multithreading = true
-  moduleDeps { quersonModules.native }
-  deps { ...microbench.deps() }
-}
-
 modules {
   ...quersonModules.all
-  benchmarksJvm
-  benchmarksNative
+  benchmarkModules.jvm
+  benchmarkModules.js
+  benchmarkModules.native
 }

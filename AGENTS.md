@@ -29,8 +29,8 @@ deder exec -t publishLocal                  # publish locally for testing Sharaf
 
 ## Benchmarks
 
-- SMH benchmarks in `benchmarks/src` (package `ba.sake.querson`), run with `deder exec -m benchmarks-jvm -t microbenchRun -- ...` (or `benchmarks-native`); every source must compile on both platforms.
-- Compare against a base commit with `scala-cli scripts/bench.scala -- compare main [--platform jvm|native]`. See `benchmarks/README.md`.
+- SMH benchmarks in `benchmarks/src` (package `ba.sake.querson`), run with `deder exec -m benchmarks-jvm-3.9.0 -t microbenchRun -- ...` (or `benchmarks-js-3.9.0`, `benchmarks-native-3.9.0`); every source must compile on all three platforms.
+- Compare against a base commit with `scala-cli scripts/bench.scala -- compare main [--platform jvm|js|native]`. See `benchmarks/README.md`.
 
 ## Release
 

@@ -1,21 +1,23 @@
 # Querson benchmarks
 
-JMH-style benchmarks of Querson on the JVM and Scala Native, with
+JMH-style benchmarks of Querson on the JVM, Scala.js and Scala Native, with
 [SMH](https://github.com/WojciechMazur/scala-microbench-harness) through Deder's `microbench` plugin. Inputs are in
 memory, so they measure CPU cost only. Run them from the repository root.
 
 | Module | Platform |
 |---|---|
-| `benchmarks-jvm` | JVM |
-| `benchmarks-native` | Scala Native, full LTO release build, multithreaded |
+| `benchmarks-jvm-3.9.0` | JVM |
+| `benchmarks-js-3.9.0` | Scala.js, fully linked, on Node.js |
+| `benchmarks-native-3.9.0` | Scala Native, full LTO release build, multithreaded |
 
 ```sh
-deder exec -m benchmarks-jvm -t microbenchList
-deder exec -m benchmarks-jvm -t microbenchRun -- -f 2 -wi 5 -i 5 -w 1s -r 1s 'QuersonBenchmark'
-deder exec -m benchmarks-native -t microbenchRun -- -f 2 -wi 5 -i 5 -w 1s -r 1s 'QuersonBenchmark'
+deder exec -m benchmarks-jvm-3.9.0 -t microbenchList
+deder exec -m benchmarks-jvm-3.9.0 -t microbenchRun -- -f 2 -wi 5 -i 5 -w 1s -r 1s 'QuersonBenchmark'
+deder exec -m benchmarks-js-3.9.0 -t microbenchRun -- -f 2 -wi 5 -i 5 -w 1s -r 1s 'QuersonBenchmark'
+deder exec -m benchmarks-native-3.9.0 -t microbenchRun -- -f 2 -wi 5 -i 5 -w 1s -r 1s 'QuersonBenchmark'
 ```
 
-Arguments after `--` are JMH options on both platforms, including `-p shape=flat,nested_dot` and
+Arguments after `--` are JMH options on every platform, including `-p shape=flat,nested_dot` and
 `-rf json -rff results.json`. Every benchmark reports average time in ns/op.
 
 | Benchmark | Measures |
@@ -24,7 +26,7 @@ Arguments after `--` are JMH options on both platforms, including `-p shape=flat
 | `QueryStringDecodeBenchmark` | Decoding a raw query string into params (`decode`): plain, escaped, repeated and empty values. |
 | `QueryStringEncodeBenchmark` | Writing a named tuple to a URL-encoded query string (`encode`): plain, spaced, non-ASCII, reserved and emoji text. |
 
-Every source in `src/` must compile on both platforms. SMH needs benchmark methods to return a concrete type
+Every source in `src/` must compile on all three platforms. SMH needs benchmark methods to return a concrete type
 (`AnyRef`, not `Any`) and benchmark classes to be top-level and not `private`. SMH has no profilers (`-prof`).
 
 ## Latest results
@@ -58,11 +60,12 @@ Apple M1 Pro, `-f 1 -wi 4 -i 4 -w 1s -r 1s`, ns/op:
 
 ## Regressions
 
-Benchmark a change against a base commit on the same machine (the platform defaults to `jvm`; the base commit must
-already contain these benchmark modules):
+Benchmark a change against a base commit on the same machine (the platform is `jvm`, `js` or `native`, `jvm` by
+default; the base commit must already contain a benchmark module for that platform):
 
 ```sh
 scala-cli scripts/bench.scala -- compare main
+scala-cli scripts/bench.scala -- compare main --platform js
 scala-cli scripts/bench.scala -- compare main --platform native
 scala-cli scripts/bench.scala -- diff BASE.json HEAD.json
 ```

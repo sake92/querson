@@ -4,7 +4,7 @@
 
 // Benchmark helpers (SMH via deder-microbench). Run from the repository root:
 //
-//   scala-cli scripts/bench.scala -- compare <base-ref> [--platform jvm|native] [benchmark args...]
+//   scala-cli scripts/bench.scala -- compare <base-ref> [--platform jvm|js|native] [benchmark args...]
 //     Benchmarks <base-ref> (in a temporary git worktree) and then the current
 //     working tree, one after the other on this machine, and prints the diff.
 //     The platform defaults to jvm. Benchmark args default to every benchmark.
@@ -33,7 +33,7 @@ case class Result(
     primaryMetric: Metric
 ) derives JsonRW
 
-val platforms = Set("jvm", "native")
+val platforms = Set("jvm", "js", "native")
 
 def strip(in: os.Path, out: os.Path): Unit = {
   val results = os.read(in).parseJson[List[Result]]
@@ -82,9 +82,17 @@ def diff(basePath: os.Path, headPath: os.Path): Unit = {
   println(s"\nTime unit: $unit. $flagged of ${keys.size} rows flagged (!).")
 }
 
+// The module is `benchmarks-<platform>-<scala version>`, or `benchmarks-<platform>` in older commits.
+def benchModule(dir: os.Path, platform: String): String = {
+  val prefix = s"benchmarks-$platform"
+  val ids = os.proc("deder", "modules").call(cwd = dir).out.lines().flatMap(_.trim.split("\\s+").headOption)
+  ids.find(id => id == prefix || id.startsWith(s"$prefix-")).getOrElse(sys.error(s"No $prefix module in $dir"))
+}
+
 def run(dir: os.Path, platform: String, results: os.Path, benchArgs: Seq[String]): Unit = {
-  println(s"==> Benchmarking $dir on $platform")
-  os.proc("deder", "exec", "-m", s"benchmarks-$platform", "-t", "microbenchRun", "--", "-rf", "json", "-rff", results.toString, benchArgs)
+  val module = benchModule(dir, platform)
+  println(s"==> Benchmarking $dir on $platform ($module)")
+  os.proc("deder", "exec", "-m", module, "-t", "microbenchRun", "--", "-rf", "json", "-rff", results.toString, benchArgs)
     .call(cwd = dir, stdout = os.Inherit, stderr = os.Inherit)
   // An empty result file is left behind when every fork fails.
   if !os.exists(results) || os.size(results) < 16 then sys.error(s"No benchmark results in $results")
@@ -119,6 +127,6 @@ def compare(baseRef: String, args: Seq[String]): Unit = {
   case "compare" :: baseRef :: rest  => compare(baseRef, rest)
   case _ =>
     System.err.println(
-      "usage: bench.scala -- compare <base-ref> [--platform jvm|native] [benchmark args...] | diff BASE.json HEAD.json | strip RAW.json OUT.json"
+      "usage: bench.scala -- compare <base-ref> [--platform jvm|js|native] [benchmark args...] | diff BASE.json HEAD.json | strip RAW.json OUT.json"
     )
     sys.exit(2)
