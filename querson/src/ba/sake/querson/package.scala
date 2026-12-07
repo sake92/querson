@@ -55,7 +55,7 @@ enum ObjWriteMode:
   case Brackets, Dots
 
 /* exceptions */
-sealed class QuersonException(msg: String, cause: Throwable = null) extends Exception(msg, cause)
+sealed class QuersonException(msg: String, cause: Throwable | Null = null) extends Exception(msg, cause)
 
 final class ParsingException(val errors: Seq[ParseError])
     extends QuersonException(

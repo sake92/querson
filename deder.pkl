@@ -43,6 +43,7 @@ local const baseTemplate: ScalaModule = new {
     "-deprecation"
     "-Wunused:all"
     "-explain"
+    "-Yexplicit-nulls"
   }
   pomSettings = new {
     artifactId = "querson"

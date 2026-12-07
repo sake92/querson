@@ -22,8 +22,8 @@ class QuersonBenchmark {
   var shape: String = ""
 
   private var query: Map[String, Seq[String]] = Map.empty
-  private var read: Map[String, Seq[String]] => AnyRef = null
-  private var writeValue: () => AnyRef = null
+  private var read: Map[String, Seq[String]] => AnyRef = compiletime.uninitialized
+  private var writeValue: () => AnyRef = compiletime.uninitialized
 
   @Setup def prepare(): Unit = shape match {
     case "flat" =>

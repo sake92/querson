@@ -91,7 +91,7 @@ private[querson] object QuersonParser {
           name = segment
         }
       } else {
-        val slot = seq.nn.slot(index)
+        val slot = seq.slot(index)
         if segIndex != NotAnIndex then {
           if slot.seq == null then slot.seq = SeqBuilder()
           seq = slot.seq
@@ -104,7 +104,7 @@ private[querson] object QuersonParser {
         }
       }
     }
-    val leafSlot = if seq == null then seqField(key, obj, name).slot(0) else seq.nn.slot(index)
+    val leafSlot = if seq == null then seqField(key, obj, name).slot(0) else seq.slot(index)
     leafSlot.simples ++= values
   }
 

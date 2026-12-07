@@ -6,11 +6,11 @@ import java.time.*
 
 class QueryStringWriteSuite extends munit.FunSuite {
 
-  val uuid = UUID.fromString("ef42f9e9-79b9-45eb-a938-95ac75aedf87")
-  val instant = Instant.parse("2007-12-03T10:15:30.00Z")
-  val ldt = LocalDateTime.parse("2007-12-03T10:15:30")
-  val period = Period.ofDays(1).plusMonths(4)
-  val duration = Duration.ofHours(5).plusSeconds(2)
+  val uuid: UUID = UUID.fromString("ef42f9e9-79b9-45eb-a938-95ac75aedf87")
+  val instant: Instant = Instant.parse("2007-12-03T10:15:30.00Z")
+  val ldt: LocalDateTime = LocalDateTime.parse("2007-12-03T10:15:30")
+  val period: Period = Period.ofDays(1).plusMonths(4)
+  val duration: Duration = Duration.ofHours(5).plusSeconds(2)
 
   val cfgSeqBrackets = DefaultQuersonConfig.withSeqBrackets.withObjBrackets
   val cfgSeqNoBrackets = DefaultQuersonConfig.withSeqNoBrackets.withObjBrackets
