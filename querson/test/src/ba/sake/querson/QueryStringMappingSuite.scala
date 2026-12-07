@@ -53,6 +53,14 @@ class QueryStringMappingSuite extends munit.FunSuite {
     )
   }
 
+  test("emap does not catch an exception thrown by read") {
+    case class Port(value: Int) { require(value > 0, "port must be positive") }
+    given QueryStringRW[Port] = QueryStringRW[Int].emap(i => Right(Port(i)))(_.value)
+    case class Server(port: Port) derives QueryStringRW
+    val ex = intercept[IllegalArgumentException](Map("port" -> Seq("-1")).parseQueryString[Server])
+    assertEquals(ex.getMessage, "requirement failed: port must be positive")
+  }
+
   case class UserId(value: Int)
   given QueryStringRW[UserId] = QueryStringRW[Int].bimap(UserId(_))(_.value).withName("UserId").withExample("42")
   case class UserQuery(id: UserId, from: java.time.LocalDate = java.time.LocalDate.MIN) derives QueryStringRW

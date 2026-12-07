@@ -49,8 +49,9 @@ trait QueryStringRW[T] {
       write
     )
 
-  /** Converts in both directions; a `Left(message)` from `read` is reported as an error at the value's path. The result
-    * has no default, see [[withDefault]].
+  /** Converts in both directions; a `Left(message)` from `read` is reported as an error at the value's path. An
+    * exception thrown by `read` is not caught: it is a bug, not invalid input, and its message is not shown to the
+    * client; use [[bimap]] to report exceptions as errors. The result has no default, see [[withDefault]].
     */
   final def emap[U](read: T => Either[String, U])(write: U => T): QueryStringRW[U] =
     mapped(
