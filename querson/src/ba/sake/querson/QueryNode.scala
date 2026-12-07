@@ -45,6 +45,13 @@ private[querson] abstract class ObjNode extends QueryNode {
   def names: Iterable[String]
 }
 
+/** `obj` without its `name`, like a sum type's case without the discriminator */
+private[querson] final class ObjWithout(obj: ObjNode, name: String) extends ObjNode {
+  def get(n: String): QueryNode | Null = if n == name then null else obj.get(n)
+  def contains(n: String): Boolean = n != name && obj.contains(n)
+  def names: Iterable[String] = obj.names.filter(_ != name)
+}
+
 /** The values of one key, read in place */
 private[querson] final class ValuesNode(values: Seq[String]) extends SeqNode {
   private var indexed: IndexedSeq[String] | Null = null

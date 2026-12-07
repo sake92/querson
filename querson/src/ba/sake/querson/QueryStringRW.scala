@@ -266,7 +266,9 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   /* derived instances */
 
-  /** Derives an instance for a case class, or for an enum with singleton cases only (written as the case name) */
+  /** Derives an instance for a case class, or for an enum or sealed trait: with singleton cases only it is written as
+    * the case name, else as an object with a discriminator, `@type` unless renamed with `@discriminator`.
+    */
   inline def derived[T](using m: Mirror.Of[T]): QueryStringRW[T] =
     inline m match
       case p: Mirror.ProductOf[T] =>
@@ -281,12 +283,21 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           args => p.fromProduct(Tuple.fromArray(args))
         )
       case s: Mirror.SumOf[T] =>
-        enumRW[T](
-          constValue[s.MirroredLabel],
-          labels[s.MirroredElemLabels],
-          singletons[s.MirroredElemTypes, T],
-          s.ordinal
-        )
+        inline if allSingletons[s.MirroredElemTypes] then
+          enumRW[T](
+            constValue[s.MirroredLabel],
+            labels[s.MirroredElemLabels],
+            singletons[s.MirroredElemTypes, T],
+            s.ordinal
+          )
+        else
+          SumRW[T](
+            constValue[s.MirroredLabel],
+            discriminatorKey[T],
+            labels[s.MirroredElemLabels],
+            caseInstances[s.MirroredElemTypes],
+            s.ordinal
+          )
 
   private[querson] def enumRW[T](
       name: String,
@@ -309,6 +320,70 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
         value => labels(ordinal(value))
       )
       .withName(name)
+  }
+
+  private transparent inline def allSingletons[Elems <: Tuple]: Boolean =
+    inline erasedValue[Elems] match
+      case _: EmptyTuple => true
+      case _: (elem *: rest) =>
+        summonFrom {
+          case _: ValueOf[`elem`] => allSingletons[rest]
+          case _                  => false
+        }
+
+  private inline def caseInstances[Elems <: Tuple]: Array[QueryStringRW[Any]] =
+    inline erasedValue[Elems] match
+      case _: EmptyTuple     => Array.empty
+      case _: (elem *: rest) => caseInstance[elem] +: caseInstances[rest]
+
+  private inline def caseInstance[E]: QueryStringRW[Any] =
+    summonFrom {
+      case v: ValueOf[E] => SingletonCaseRW(v.value)
+      case m: Mirror.ProductOf[E] =>
+        ProductRW[E](
+          constValue[m.MirroredLabel],
+          labels[m.MirroredElemLabels],
+          instances[m.MirroredElemTypes],
+          defaultValues[E],
+          flattenedFields[E],
+          delimiters[E],
+          otherField[E],
+          args => m.fromProduct(Tuple.fromArray(args))
+        ).asInstanceOf[QueryStringRW[Any]]
+      case _ => error("Cannot derive QueryStringRW for a nested sealed type, only for case classes and singletons")
+    }
+
+  /** The discriminator key of a sum type: `@type`, like in Tupson, or the one of its `@discriminator`. Checks at compile time that it
+    * is a valid key, and that no case reads it as a field, its flattened fields' included.
+    */
+  private inline def discriminatorKey[T]: String = ${ discriminatorKeyExpr[T] }
+
+  private def discriminatorKeyExpr[T: Type](using Quotes): Expr[String] = {
+    import quotes.reflect.*
+    val sum = TypeRepr.of[T].dealias.typeSymbol
+    val key = sum.getAnnotation(TypeRepr.of[discriminator].typeSymbol) match
+      case None => "@type"
+      case Some(annotation) =>
+        annotation match
+          case Apply(_, List(Literal(StringConstant(key))))              => key
+          case Apply(_, List(NamedArg(_, Literal(StringConstant(key))))) => key
+          case _ => report.errorAndAbort(s"@discriminator needs a constant key: ${sum.name}")
+    if key.isEmpty || !key.forall(KeyScanner.isNameChar) || KeyScanner.index(key) != KeyScanner.NotAnIndex then
+      report.errorAndAbort(s"@discriminator key ${quoted(key)} of ${sum.name} must be a name, without '.', '[', ']'")
+
+    def check(tpe: TypeRepr, location: String): Unit = {
+      val cls = tpe.typeSymbol
+      cls.primaryConstructor.paramSymss.flatten.filter(_.isTerm).foreach { param =>
+        val fieldLocation = s"$location.${param.name}"
+        if param.hasAnnotation(TypeRepr.of[flatten].typeSymbol) then {
+          val field = cls.caseFields.find(_.name == param.name).getOrElse(param)
+          check(tpe.memberType(field).widenTermRefByName.dealias, fieldLocation)
+        } else if param.name == key && !param.hasAnnotation(TypeRepr.of[other].typeSymbol) then
+          report.errorAndAbort(s"Discriminator '$key' of ${sum.name} clashes with the field $fieldLocation")
+      }
+    }
+    sum.children.filter(_.isClassDef).foreach(child => check(child.typeRef, s"${sum.name}.${child.name}"))
+    Expr(key)
   }
 
   private inline def singletons[Elems <: Tuple, T]: List[T] =
@@ -702,6 +777,44 @@ private[querson] object OtherKeys {
       }
       otherValues.foreach(out.add(fullKey, _))
     }
+}
+
+/** A sum type with a case that has fields: an object with the case name under `key`, and the case's fields */
+private[querson] final class SumRW[T](
+    val typeName: String,
+    key: String,
+    labels: Array[String],
+    cases: Array[QueryStringRW[Any]],
+    ordinal: T => Int
+) extends QueryStringRW[T] {
+
+  private val caseRW = QueryStringRW.enumRW[Int](typeName, labels, labels.indices.toList, identity)
+
+  def parse(path: String, node: QueryNode): T = node match
+    case obj: ObjNode =>
+      val keyPath = if path.isEmpty then key else s"$path.$key"
+      val caseNode = obj.get(key)
+      if caseNode == null then throw ParsingException(ParseError(keyPath, "missing"))
+      val i = caseRW.parse(keyPath, caseNode)
+      cases(i).parse(path, ObjWithout(obj, key)).asInstanceOf[T]
+    case other => QueryStringRW.wrongShape(path, typeName, null, other)
+
+  def write(k: String, value: T, out: QueryStringWriter): Unit = {
+    val i = ordinal(value)
+    out.add(out.fieldKey(k, key), labels(i))
+    cases(i).write(k, value, out)
+  }
+
+  override def matches(node: QueryNode): Boolean = node match
+    case obj: ObjNode => obj.contains(key)
+    case _            => false
+}
+
+/** A case without fields of a sum type, read from and written as only its discriminator */
+private[querson] final class SingletonCaseRW(value: Any) extends QueryStringRW[Any] {
+  def parse(path: String, node: QueryNode): Any = value
+  def write(key: String, value: Any, out: QueryStringWriter): Unit = ()
+  def typeName: String = value.toString
 }
 
 /** `left | right`: reads `right` when only it matches, else tries `left` first */

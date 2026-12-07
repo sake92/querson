@@ -98,6 +98,9 @@ final class delimited(separator: String) extends scala.annotation.StaticAnnotati
   */
 final class other extends scala.annotation.StaticAnnotation
 
+/** The key holding the case name of a sum type with fields, instead of `@type`: `@discriminator("kind") enum Filter` */
+final class discriminator(name: String) extends scala.annotation.StaticAnnotation
+
 /* exceptions */
 sealed class QuersonException(msg: String) extends Exception(msg)
 

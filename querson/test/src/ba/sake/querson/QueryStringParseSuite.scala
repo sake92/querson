@@ -323,11 +323,6 @@ class QueryStringParseSuite extends munit.FunSuite {
     }
   }
 
-  test("derivation rejects sum types with non-singleton cases") {
-    val errors = compileErrors("enum Shape derives QueryStringRW { case Circle(r: Int) }")
-    assert(errors.contains("only for an enum of singletons"), errors)
-  }
-
   test("parse data derived from another package") {
     import other_package_givens.given
     val res = Map().parseQueryString[other_package.PageReq]()

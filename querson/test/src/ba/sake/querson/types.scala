@@ -70,3 +70,17 @@ case class Tagged(
 case class TaggedInObject(filter: Tagged) derives QueryStringRW
 case class Listing(q: String = "", @flatten paging: Paging, @other rest: Map[String, Seq[String]]) derives QueryStringRW
 case class ListingInObject(listing: Listing) derives QueryStringRW
+
+enum Filter derives QueryStringRW:
+  case Range(min: Int, max: Int = 100)
+  case Exact(value: String)
+  case All
+
+@discriminator("kind")
+sealed trait Shape derives QueryStringRW
+case class Circle(r: Int) extends Shape
+case class Rect(w: Int, h: Int, @other rest: Map[String, Seq[String]]) extends Shape
+case object Dot extends Shape
+
+case class FilterQuery(q: String = "", filter: Option[Filter], filters: Seq[Filter], shape: Shape = Dot)
+    derives QueryStringRW

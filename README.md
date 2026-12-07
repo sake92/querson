@@ -298,6 +298,40 @@ params.toQueryString()
 // q=scala&page=2
 ```
 
+## Sum types
+
+An enum or sealed trait whose cases have fields is read and written as an object, with the case name under the `@type`
+key, like in Tupson. Cases without fields are written as only that key:
+
+```scala
+enum Filter derives QueryStringRW:
+  case Range(min: Int, max: Int = 100)
+  case Exact(value: String)
+  case All
+
+case class Search(q: String, filter: Filter) derives QueryStringRW
+
+"q=scala&filter.@type=Range&filter.min=1".parseQueryString[Search]()
+// Search("scala", Filter.Range(1, 100))
+
+Search("scala", Filter.All).toQueryString()
+// q=scala&filter.%40type=All
+```
+
+Rename the key with `@discriminator`:
+
+```scala
+@discriminator("kind")
+sealed trait Shape derives QueryStringRW
+case class Circle(r: Int) extends Shape
+case class Rect(w: Int, h: Int) extends Shape
+```
+
+An unknown case lists the cases and suggests a close one:
+`filter.@type: expected one of "Range", "Exact", "All", got "range" (did you mean "Range"?)`. A case field with the
+same name as the key, also through `@flatten`, is a compile error, and so is a sealed type nested in another one. An
+enum of singleton cases only, like `enum Color { case Red, Blue }`, is still written as the case name: `color=Red`.
+
 ## Union types
 
 Scalar unions and unions of named tuples can be parsed:
@@ -337,7 +371,7 @@ Querson includes read/write instances for:
 - `Seq[T]`, `List[T]`, `Vector[T]`
 - `Set[T]`
 - `Map[String, V]`
-- Scala enums and singleton literal types
+- Scala enums and sealed traits (see [sum types](#sum-types)), and singleton literal types
 
 Add custom types by mapping an existing instance. `bimap(read)(write)` reports an exception thrown by `read` as a
 `ParseError` at the value's key; `emap` lets `read` return `Left(message)` instead:
