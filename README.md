@@ -118,7 +118,8 @@ val values = "q=scala+web&tags=a&tags=%C4%87".parseQueryStringMap()
 ```
 
 Pairs are split on `&`, then on the first `=`, and only then decoded: `+` is a space and `%XX` a UTF-8 byte, with
-malformed UTF-8 replaced by `�`. Malformed escapes (`%`, `%4`, `%ZZ`) and more than 1000 pairs throw
+malformed UTF-8 replaced by `�`. Decoding follows the WHATWG URL standard (browsers' `URLSearchParams`), and is tested
+against it, except that malformed escapes are rejected instead of kept as text. Malformed escapes (`%`, `%4`, `%ZZ`) and more than 1000 pairs throw
 `InvalidQueryStringException`; pass `maxParams = n` to either method to accept more.
 
 ## Writing

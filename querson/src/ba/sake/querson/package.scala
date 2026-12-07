@@ -13,10 +13,10 @@ extension (queryStringMap: Map[String, Seq[String]]) {
 
 extension (rawQueryString: String) {
 
-  /** Decodes a raw query string, without the leading `?`, into params: `a=1&b=x+y&b=%C4%87` gives
-    * `Map("a" -> Seq("1"), "b" -> Seq("x y", "ć"))`. Pairs are split on `&` and then on the first `=` before names
-    * and values are URL decoded; a pair without `=` has the empty value, and empty pairs are skipped. Malformed UTF-8
-    * is replaced by U+FFFD.
+  /** Decodes a raw query string, without the leading `?`, into params: `a=1&b=x+y&b=%C4%87` gives `Map("a" -> Seq("1"),
+    * "b" -> Seq("x y", "ć"))`. Pairs are split on `&` and then on the first `=` before names and values are URL
+    * decoded; a pair without `=` has the empty value, and empty pairs are skipped. Malformed UTF-8 is replaced by
+    * U+FFFD.
     *
     * @param maxParams
     *   The most pairs accepted, repeated names included. Each pair costs a map update, so this bounds the work an

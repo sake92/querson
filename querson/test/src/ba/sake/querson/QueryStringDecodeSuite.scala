@@ -67,66 +67,44 @@ class QueryStringDecodeSuite extends munit.FunSuite {
     assertEquals(ex.getMessage, "Invalid percent escape at index 10002 of query string")
   }
 
-  test("malformed UTF-8 is replaced by U+FFFD, for each run of escapes") {
-    for encoded <- Seq("%FF", "%C0", "%C4") do assertEquals(decode(s"x=$encoded"), Map("x" -> Seq("�")))
-    assertEquals(decode("x=%C0%AF"), Map("x" -> Seq("��")))
-    assertEquals(decode("x=%ED%A0%80"), Map("x" -> Seq("�")))
-    assertEquals(decode("x=%EF%BF%BD"), Map("x" -> Seq("�")))
-    assertEquals(decode("x=é+%FF%2B%C4%87+%C4"), Map("x" -> Seq("é �+ć �")))
-    assertEquals(decode("x=%C4a%87"), Map("x" -> Seq("�a�")))
+  test("ill-formed UTF-8 gets one U+FFFD per maximal ill-formed subsequence, as in the WHATWG Encoding standard") {
+    val cases = Seq(
+      "%FF" -> "�",
+      "%C0" -> "�",
+      "%C4" -> "�",
+      "%80" -> "�",
+      "%C0%AF" -> "��", // overlong `/`
+      "%E0%80%AF" -> "���", // overlong `/`
+      "%E0%98" -> "��",
+      "%F0%80%80%AF" -> "����", // overlong `/`
+      "%ED%A0%80" -> "���", // surrogate U+D800
+      "%F4%90%80%80" -> "����", // above U+10FFFF
+      "%F5%80" -> "��",
+      "%E2%82" -> "�", // a valid but truncated prefix
+      "%F0%9F%98" -> "�",
+      "%F0%9F%98A" -> "�A",
+      "%F0%9F%98%41" -> "�A",
+      "%F0%9F%98é" -> "�é",
+      "%C4a%87" -> "�a�",
+      "%E2%82%E2%82%AC" -> "�€",
+      "%EF%BF%BD" -> "�",
+      "%EF%BF%BF" -> "\uFFFF",
+      "%F0%9F%98%80" -> "😀",
+      "%F4%8F%BF%BF" -> "\uDBFF\uDFFF",
+      "é+%FF%2B%C4%87+%C4" -> "é �+ć �"
+    )
+    for (encoded, expected) <- cases do assertEquals(decode(s"x=$encoded")("x"), Seq(expected), encoded)
   }
 
-  test("random values decode like a decoder of whole runs of escapes") {
-    // the decoder writes ASCII escapes straight away, and must still decode like this, as URLDecoder does on the JVM
-    def reference(value: String): String = {
-      val out = new StringBuilder
-      var i = 0
-      while i < value.length do {
-        if value.charAt(i) == '%' then {
-          val bytes = Iterator
-            .unfold(i)(j => Option.when(j < value.length && value.charAt(j) == '%')(j -> (j + 3)))
-            .map(j => Integer.parseInt(value.substring(j + 1, j + 3), 16).toByte)
-            .toArray
-          out.append(new String(bytes, java.nio.charset.StandardCharsets.UTF_8))
-          i += bytes.length * 3
-        } else {
-          out.append(if value.charAt(i) == '+' then ' ' else value.charAt(i))
-          i += 1
-        }
-      }
-      out.toString
-    }
-    val pieces = Seq(
-      "a",
-      "é",
-      "+",
-      "%20",
-      "%2B",
-      "%41",
-      "%3D",
-      "%26",
-      "%C4",
-      "%87",
-      "%C3%A9",
-      "%E0",
-      "%A0",
-      "%ED",
-      "%F0",
-      "%9F",
-      "%98",
-      "%80",
-      "%FF",
-      "%C0",
-      "%BF",
-      "%EF",
-      "%BD",
-      "%F4",
-      "%90"
-    )
+  test("random text survives URLEncoder and full percent-encoding") {
+    // valid Unicode only: URLEncoder writes a lone surrogate as `?`
+    val alphabet = "aZ09 +-._~*!'()%&=?#;/\u0000\u007F\u0080éß†€\uFEFF\uFFFD\uFFFF".map(_.toString) ++ Seq("😀", "\uDBFF\uDFFF")
     val random = new scala.util.Random(42)
-    for _ <- 1 to 20000 do {
-      val value = Seq.fill(random.nextInt(10))(pieces(random.nextInt(pieces.size))).mkString
-      assertEquals(decode(s"x=$value")("x"), Seq(reference(value)), value)
+    for _ <- 1 to 5000 do {
+      val text = Seq.fill(random.nextInt(12))(alphabet(random.nextInt(alphabet.size))).mkString
+      val urlEncoded = java.net.URLEncoder.encode(text, "UTF-8")
+      val fullyEncoded = text.getBytes("UTF-8").map(b => f"%%${b & 0xff}%02x").mkString
+      assertEquals(decode(s"$urlEncoded=$fullyEncoded"), Map(text -> Seq(text)), text)
     }
   }
 

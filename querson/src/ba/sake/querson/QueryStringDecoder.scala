@@ -1,14 +1,14 @@
 package ba.sake.querson
 
-import java.nio.charset.StandardCharsets.UTF_8
-
 /** Decodes a raw query string as `application/x-www-form-urlencoded`, like the WHATWG URL standard: pairs are split on
   * `&`, then on the first `=`, and only then are names and values decoded. `+` is a space, `%XX` (exactly two ASCII hex
-  * digits) is a byte, and each run of escaped bytes is read as UTF-8 with malformed sequences replaced by U+FFFD.
+  * digits) is a byte, and escaped bytes are read as UTF-8 by the WHATWG Encoding standard's decoder, which writes one
+  * U+FFFD for each maximal ill-formed subsequence and never yields an overlong form or a surrogate.
   *
   * Work is linear in the input: every char is scanned a bounded number of times, and at most `maxParams` pairs are
   * kept, which also bounds the cost of crafted colliding keys in the result map. It is the same on every platform: it
-  * doesn't use `URLDecoder`, which accepts `%+1` on the JVM and throws on malformed UTF-8 on Scala Native.
+  * uses neither `URLDecoder`, which accepts `%+1` on the JVM and throws on malformed UTF-8 on Scala Native, nor the
+  * platform's UTF-8 charset, which writes a different number of U+FFFD on the JVM and Scala.js.
   */
 private[querson] object QueryStringDecoder {
 
@@ -22,8 +22,7 @@ private[querson] object QueryStringDecoder {
       if end < 0 then end = length
       if end > start then {
         count += 1
-        if count > maxParams then
-          throw InvalidQueryStringException(s"Query string has more than $maxParams params")
+        if count > maxParams then throw InvalidQueryStringException(s"Query string has more than $maxParams params")
         // bounded by `end`: an unbounded indexOf('=') would rescan the rest of the input for every pair without `=`
         var split = start
         while split < end && raw.charAt(split) != '=' do split += 1
@@ -47,10 +46,13 @@ private[querson] object QueryStringDecoder {
     else {
       val out = new java.lang.StringBuilder(end - start)
       out.append(raw, start, i)
-      // Non-ASCII escaped bytes wait here until their run ends. An ASCII byte is never part of a multi-byte UTF-8
-      // sequence, so writing it straight away decodes the same as decoding the whole run at once.
-      var bytes = Array.emptyByteArray
-      var pending = 0
+      // The WHATWG UTF-8 decoder: `needed` continuation bytes are still expected, `seen` of them have been read, and
+      // the next one must be within [lower, upper]. Anything else ends the sequence with U+FFFD and is read again.
+      var codePoint = 0
+      var needed = 0
+      var seen = 0
+      var lower = 0x80
+      var upper = 0xbf
       while i < end do {
         val c = raw.charAt(i)
         if c == '%' then {
@@ -59,29 +61,53 @@ private[querson] object QueryStringDecoder {
           val lo = hexDigit(raw.charAt(i + 2))
           if hi < 0 || lo < 0 then malformed(i)
           val byte = (hi << 4) | lo
-          if byte < 0x80 then {
-            if pending > 0 then {
-              out.append(new String(bytes, 0, pending, UTF_8))
-              pending = 0
+          if needed == 0 then {
+            i += 3
+            if byte < 0x80 then out.append(byte.toChar)
+            else if byte >= 0xc2 && byte <= 0xdf then {
+              needed = 1
+              codePoint = byte & 0x1f
+            } else if byte >= 0xe0 && byte <= 0xef then {
+              if byte == 0xe0 then lower = 0xa0 // no overlong forms
+              else if byte == 0xed then upper = 0x9f // no surrogates
+              needed = 2
+              codePoint = byte & 0xf
+            } else if byte >= 0xf0 && byte <= 0xf4 then {
+              if byte == 0xf0 then lower = 0x90 // no overlong forms
+              else if byte == 0xf4 then upper = 0x8f // nothing above U+10FFFF
+              needed = 3
+              codePoint = byte & 0x7
+            } else out.append('\uFFFD')
+          } else if byte >= lower && byte <= upper then {
+            i += 3
+            lower = 0x80
+            upper = 0xbf
+            codePoint = (codePoint << 6) | (byte & 0x3f)
+            seen += 1
+            if seen == needed then {
+              out.appendCodePoint(codePoint)
+              needed = 0
+              seen = 0
             }
-            out.append(byte.toChar)
           } else {
-            // every escape takes 3 chars, so no run from here on can hold more bytes than this
-            if bytes.length == 0 then bytes = new Array[Byte]((end - i) / 3)
-            bytes(pending) = byte.toByte
-            pending += 1
+            out.append('\uFFFD')
+            needed = 0
+            seen = 0
+            lower = 0x80
+            upper = 0xbf
           }
-          i += 3
+        } else if needed > 0 then {
+          out.append('\uFFFD')
+          needed = 0
+          seen = 0
+          lower = 0x80
+          upper = 0xbf
         } else {
-          if pending > 0 then {
-            out.append(new String(bytes, 0, pending, UTF_8))
-            pending = 0
-          }
           out.append(if c == '+' then ' ' else c)
           i += 1
         }
       }
-      if pending > 0 then out.append(new String(bytes, 0, pending, UTF_8))
+      if needed > 0 then out.append('\uFFFD')
       out.toString
     }
   }

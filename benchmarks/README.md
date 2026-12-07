@@ -31,8 +31,8 @@ and `ba.sake.sharaf.QueryParseBenchmark.parseSumQuery`. On an Apple M1 Pro, `par
 1.53 µs on the JVM and 2.92 µs on Native.
 
 `QueryStringDecodeBenchmark` replaces Sharaf's `UrlQueryBenchmark` (`UrlEncoded.query`, built on `URLDecoder`). On an
-Apple M1 Pro the old decoder took 114–333 ns on the JVM and 242–840 ns on Native, while this one took 65–270 ns and
-108–266 ns.
+Apple M1 Pro the old decoder took 114–333 ns on the JVM and 242–840 ns on Native, while this one took 65–211 ns and
+107–205 ns.
 
 ## Regressions
 
