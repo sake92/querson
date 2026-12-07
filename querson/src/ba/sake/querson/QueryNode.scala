@@ -3,7 +3,7 @@ package ba.sake.querson
 /** A read-only view of query params, as QueryStringRW instances read them. Keys with nested segments (`a.b`, `a[0]`)
   * are parsed into a tree by QuersonParser; a map with only flat keys is read in place, without copying.
   */
-private[querson] sealed abstract class QueryNode(val tpe: String)
+private[querson] sealed abstract class QueryNode
 
 private[querson] object QueryNode {
 
@@ -15,9 +15,9 @@ private[querson] object QueryNode {
     key.nonEmpty && key.forall(KeyScanner.isNameChar) && KeyScanner.index(key) == KeyScanner.NotAnIndex
 }
 
-private[querson] final class ValueNode(val value: String) extends QueryNode("simple value")
+private[querson] final class ValueNode(val value: String) extends QueryNode
 
-private[querson] abstract class SeqNode extends QueryNode("sequence") {
+private[querson] abstract class SeqNode extends QueryNode {
   def length: Int
   def apply(i: Int): QueryNode
 
@@ -25,7 +25,7 @@ private[querson] abstract class SeqNode extends QueryNode("sequence") {
   def valueAt(i: Int): String | Null
 }
 
-private[querson] abstract class ObjNode extends QueryNode("object") {
+private[querson] abstract class ObjNode extends QueryNode {
   def get(name: String): QueryNode | Null
   def contains(name: String): Boolean
   def names: Iterable[String]

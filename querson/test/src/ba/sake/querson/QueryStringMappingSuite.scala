@@ -33,7 +33,7 @@ class QueryStringMappingSuite extends munit.FunSuite {
 
   case class Email(value: String)
   given QueryStringRW[Email] =
-    QueryStringRW[String].emap(s => Either.cond(s.contains("@"), Email(s), "is not an email"))(_.value)
+    QueryStringRW[String].emap(s => Either.cond(s.contains("@"), Email(s), "must contain @"))(_.value)
 
   case class Contact(email: Email, cc: Seq[Email] = Seq.empty) derives QueryStringRW
 
@@ -49,7 +49,10 @@ class QueryStringMappingSuite extends munit.FunSuite {
     }
     assertEquals(
       ex.errors,
-      Seq(ParseError("email", "is not an email", Some("nope")), ParseError("cc[1]", "is not an email", Some("bad")))
+      Seq(
+        ParseError("email", "must contain @, got \"nope\"", Some("nope")),
+        ParseError("cc[1]", "must contain @, got \"bad\"", Some("bad"))
+      )
     )
   }
 
@@ -69,10 +72,10 @@ class QueryStringMappingSuite extends munit.FunSuite {
     assertEquals(Map("id" -> Seq("7")).parseQueryString[UserQuery]().id, UserId(7))
 
     val invalid = intercept[ParsingException](Map("id" -> Seq("x")).parseQueryString[UserQuery]())
-    assertEquals(invalid.errors, Seq(ParseError("id", "invalid UserId, expected like '42'", Some("x"))))
+    assertEquals(invalid.errors, Seq(ParseError("id", "expected UserId like '42', got \"x\"", Some("x"))))
 
     val wrongShape = intercept[ParsingException](Map("id.a" -> Seq("1")).parseQueryString[UserQuery]())
-    assertEquals(wrongShape.errors, Seq(ParseError("id", "should be UserId but it is object")))
+    assertEquals(wrongShape.errors, Seq(ParseError("id", "expected UserId like '42', got an object")))
   }
 
   test("withExample replaces a built-in example") {
@@ -81,22 +84,22 @@ class QueryStringMappingSuite extends munit.FunSuite {
     val ex = intercept[ParsingException](Map("from" -> Seq("31.12.2025")).parseQueryString[Range]())
     assertEquals(
       ex.errors,
-      Seq(ParseError("from", "invalid LocalDate, expected like '2025-12-31'", Some("31.12.2025")))
+      Seq(ParseError("from", "expected LocalDate like '2025-12-31', got \"31.12.2025\"", Some("31.12.2025")))
     )
   }
 
   test("withName keeps messages chosen with emap") {
     given QueryStringRW[Email] =
       QueryStringRW[String]
-        .emap(s => Either.cond(s.contains("@"), Email(s), "is not an email"))(_.value)
+        .emap(s => Either.cond(s.contains("@"), Email(s), "must contain @"))(_.value)
         .withName("Email")
     case class Signup(email: Email) derives QueryStringRW
     val ex = intercept[ParsingException](Map("email" -> Seq("nope")).parseQueryString[Signup]())
-    assertEquals(ex.errors, Seq(ParseError("email", "is not an email", Some("nope"))))
+    assertEquals(ex.errors, Seq(ParseError("email", "must contain @, got \"nope\"", Some("nope"))))
   }
 
   test("derived enums name themselves in type errors") {
     val ex = intercept[ParsingException](Map("color.x" -> Seq("Red")).parseQueryString[QueryEnum]())
-    assertEquals(ex.errors, Seq(ParseError("color", "should be Color but it is object")))
+    assertEquals(ex.errors, Seq(ParseError("color", "expected Color, got an object")))
   }
 }

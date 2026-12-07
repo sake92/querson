@@ -36,7 +36,7 @@ private[querson] final class KeyScanner(key: String) {
   }
 
   private def fail(msg: String): Nothing =
-    throw QuersonException(s"Invalid key '${ParseError.shown(key)}' at position $pos: $msg")
+    throw QuersonException(s"Invalid key ${QueryStringRW.quoted(key)} at position $pos: $msg")
 }
 
 private[querson] object KeyScanner {

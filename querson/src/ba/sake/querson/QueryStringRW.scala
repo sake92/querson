@@ -26,10 +26,10 @@ trait QueryStringRW[T] {
   /** Whether `node` may hold a `T`, to choose a member of a union: an object needs at least one of its fields */
   private[querson] def matches(node: QueryNode): Boolean = true
 
-  /** The type named in errors: "should be <typeName> but it is object", "invalid <typeName>" */
+  /** The type named in errors: "expected <typeName>, got ..." */
   private[querson] def typeName: String
 
-  /** An example value shown in "invalid" errors, or null */
+  /** An example value shown in errors, like "expected LocalDate like '2024-01-31'", or null */
   private[querson] def example: String | Null = null
 
   /** Converts in both directions. An exception thrown by `read`, like a constructor's `require`, is reported as an
@@ -43,22 +43,22 @@ trait QueryStringRW[T] {
         catch {
           case e: QuersonException => throw e
           case NonFatal(e) =>
-            val reason = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
-            throw ParsingException(ParseError(path, reason, Some(value)))
+            QueryStringRW.failed(path, Option(e.getMessage).getOrElse(e.getClass.getSimpleName), value)
         },
       write
     )
 
-  /** Converts in both directions; a `Left(message)` from `read` is reported as an error at the value's path. An
-    * exception thrown by `read` is not caught: it is a bug, not invalid input, and its message is not shown to the
-    * client; use [[bimap]] to report exceptions as errors. The result has no default, see [[withDefault]].
+  /** Converts in both directions; a `Left(message)` from `read` is reported as an error at the value's path, as
+    * `message, got "value"`. An exception thrown by `read` is not caught: it is a bug, not invalid input, and its
+    * message is not shown to the client; use [[bimap]] to report exceptions as errors. The result has no default, see
+    * [[withDefault]].
     */
   final def emap[U](read: T => Either[String, U])(write: U => T): QueryStringRW[U] =
     mapped(
       (path, value) =>
         read(value) match {
           case Right(result) => result
-          case Left(message) => throw ParsingException(ParseError(path, message, Some(value)))
+          case Left(message) => QueryStringRW.failed(path, message, value)
         },
       write
     )
@@ -76,14 +76,14 @@ trait QueryStringRW[T] {
     }
   }
 
-  /** This instance, naming `name` as the expected type in its errors: "invalid UserId" instead of the type it was
-    * mapped from, "invalid Int".
+  /** This instance, naming `name` as the expected type in its errors: "expected UserId" instead of the type it was
+    * mapped from, "expected Int".
     */
   final def withName(name: String): QueryStringRW[T] = this match
     case described: DescribedRW[T @unchecked] => DescribedRW(described.inner, name, described.exampleText)
     case _                                    => DescribedRW(this, name, null)
 
-  /** This instance, showing `example` in its errors: "invalid LocalDate, expected like '2024-01-31'" */
+  /** This instance, showing `example` in its errors: "expected LocalDate like '2024-01-31'" */
   final def withExample(example: String): QueryStringRW[T] = this match
     case described: DescribedRW[T @unchecked] => DescribedRW(described.inner, described.name, example)
     case _                                    => DescribedRW(this, null, example)
@@ -109,7 +109,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   given [T <: Singleton](using v: ValueOf[T]): QueryStringRW[T] = {
     val expected = v.value.toString
-    QueryStringRW[String].emap(str => Either.cond(str == expected, v.value, s"expected literal '$expected'"))(
+    QueryStringRW[String].emap(str => Either.cond(str == expected, v.value, s"expected ${quoted(expected)}"))(
       _.toString
     )
   }
@@ -223,7 +223,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
         }
         errors.throwIfAny()
         acc.result()
-      case other => wrongShape(path, expected, other)
+      case other => wrongShape(path, expected, null, other)
 
   private def writeItems[T](key: String, values: Iterable[T], out: QueryStringWriter)(using
       rw: QueryStringRW[T]
@@ -263,11 +263,19 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
       ordinal: T => Int
   ): QueryStringRW[T] = {
     val byLabel = labels.zip(values).toMap
-    val possible = labels.map(l => s"'$l'").mkString(", ")
+    val possible = oneOf(labels)
     QueryStringRW[String]
-      .emap { label =>
-        byLabel.get(label).toRight(s"Enum value not found: '$label'. Possible values: $possible")
-      }(value => labels(ordinal(value)))
+      .mapped(
+        (path, label) =>
+          byLabel.getOrElse(
+            label, {
+              val suggested = Suggestions.didYouMean(label, labels)
+              val note = if suggested == null then "" else s" ($suggested)"
+              throw ParsingException(ParseError(path, s"$possible, got ${quoted(label)}$note", Some(label)))
+            }
+          ),
+        value => labels(ordinal(value))
+      )
       .withName(name)
   }
 
@@ -335,14 +343,39 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     '{ Array(${ Varargs(terms) }*) }
   }
 
-  private[querson] def wrongShape(path: String, expected: String, node: QueryNode): Nothing =
-    throw ParsingException(ParseError(path, wrongShapeMessage(expected, node.tpe)))
+  /** Reports a node that is not what `expected` reads: "expected Page, got "5"", "expected Int, got an object" */
+  private[querson] def wrongShape(path: String, expected: String, example: String | Null, node: QueryNode): Nothing = {
+    val value: String | Null = node match
+      case v: ValueNode                => v.value
+      case s: SeqNode if s.length == 1 => s.valueAt(0)
+      case _                           => null
+    if value != null then failed(path, expectation(expected, example), value)
+    else
+      val actual = node match
+        case _: ObjNode => "an object"
+        case _          => "a list"
+      throw ParsingException(ParseError(path, s"${expectation(expected, example)}, got $actual"))
+  }
 
-  private[querson] def wrongShapeMessage(expected: String, actual: String): String =
-    s"should be $expected but it is $actual"
+  /** Reports `value` at `path`: "problem, got "value"" */
+  private[querson] def failed(path: String, problem: String, value: Any): Nothing =
+    throw ParsingException(ParseError(path, s"$problem, got ${quoted(value.toString)}", Some(value)))
 
-  private[querson] def invalidMessage(name: String, example: String | Null): String =
-    if example == null then s"invalid $name" else s"invalid $name, expected like '$example'"
+  /** "expected LocalDate like '2024-01-31'", or "expected Int" without an example */
+  private[querson] def expectation(name: String, example: String | Null): String =
+    if example == null then s"expected $name" else s"expected $name like '$example'"
+
+  /** "expected one of "Red", "Blue"", naming up to five */
+  private def oneOf(names: Array[String]): String = {
+    val shown = names.iterator.take(5).map(quoted).mkString(", ")
+    if names.length <= 5 then s"expected one of $shown" else s"expected one of $shown, … (${names.length - 5} more)"
+  }
+
+  /** `text` in double quotes, with `"` and `\` escaped, cut to 100 characters */
+  private[querson] def quoted(text: String): String = {
+    val shown = if text.length > 100 then text.take(100) + "…" else text
+    "\"" + shown.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+  }
 }
 
 private[querson] trait LowPriorityQueryStringRWInstances {
@@ -389,13 +422,13 @@ private[querson] final class ProductRW[T](
             else
               defaults(i) match
                 case Some(default) => default()
-                case None => instances(i).default.getOrElse(throw ParsingException(ParseError(keyPath, "is missing")))
+                case None => instances(i).default.getOrElse(throw ParsingException(ParseError(keyPath, "missing")))
         }
         i += 1
       }
       errors.throwIfAny()
       construct(args)
-    case other => QueryStringRW.wrongShape(path, typeName, other)
+    case other => QueryStringRW.wrongShape(path, typeName, null, other)
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = {
     val product = value.asInstanceOf[Product]
@@ -429,7 +462,7 @@ private[querson] final class UnionRW[T](left: QueryStringRW[Any], right: QuerySt
   def typeName: String = s"${left.typeName} | ${right.typeName}"
 }
 
-/** A type written with `toString` and read from one value with `read`; `None` is reported as "invalid <name>" */
+/** A type written with `toString` and read from one value with `read`; `None` is reported as "expected <name>" */
 private[querson] final class FromStringRW[T](
     val typeName: String,
     override val example: String | Null,
@@ -440,13 +473,11 @@ private[querson] final class FromStringRW[T](
     val str = node match
       case v: ValueNode => v.value
       case s: SeqNode =>
-        if s.length == 0 then throw ParsingException(ParseError(path, "is missing"))
+        if s.length == 0 then throw ParsingException(ParseError(path, "missing"))
         val value = s.valueAt(0)
-        if value == null then QueryStringRW.wrongShape(path, typeName, s(0)) else value
-      case o: ObjNode => QueryStringRW.wrongShape(path, typeName, o)
-    read(str).getOrElse(
-      throw ParsingException(ParseError(path, QueryStringRW.invalidMessage(typeName, example), Some(str)))
-    )
+        if value == null then QueryStringRW.wrongShape(path, typeName, example, s(0)) else value
+      case o: ObjNode => QueryStringRW.wrongShape(path, typeName, example, o)
+    read(str).getOrElse(QueryStringRW.failed(path, QueryStringRW.expectation(typeName, example), str))
   }
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = out.add(key, value.toString)
@@ -472,12 +503,13 @@ private[querson] final class DescribedRW[T](
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = inner.write(key, value, out)
 
+  /** "expected Int, got ..." from `inner` becomes "expected UserId, got ..." */
   private def described(error: ParseError): ParseError = {
-    val wrongShapePrefix = QueryStringRW.wrongShapeMessage(inner.typeName, "")
-    if error.msg == QueryStringRW.invalidMessage(inner.typeName, inner.example) then
-      error.copy(msg = QueryStringRW.invalidMessage(typeName, example))
-    else if error.msg.startsWith(wrongShapePrefix) then
-      error.copy(msg = QueryStringRW.wrongShapeMessage(typeName, error.msg.substring(wrongShapePrefix.length)))
+    val innerPrefix = QueryStringRW.expectation(inner.typeName, inner.example) + ", got "
+    if error.msg.startsWith(innerPrefix) then
+      error.copy(msg =
+        QueryStringRW.expectation(typeName, example) + ", got " + error.msg.substring(innerPrefix.length)
+      )
     else error
   }
 }

@@ -83,10 +83,15 @@ catch
   case ex: ParsingException =>
     ex.errors.foreach: error =>
       println(error.text)
+// q: missing
+// page: expected Int, got "two"
 ```
 
-`ParsingException` reports up to 10 errors, including nested-field and sequence errors. Each `ParseError` names the
-key as it appears in the query, like `p.number` or `tags[1]`; its `text` cuts long values to 100 characters.
+`ParsingException` reports up to 10 errors, including nested-field and sequence errors; its message joins them with
+`; `. Each `ParseError` has the key as it appears in the query (`path`, like `p.number` or `tags[1]`), what was
+expected and found (`msg`, like `expected Int, got "two"`), and the value found (`value`). Values in messages are
+quoted, and cut to 100 characters. Enums list their cases, and suggest a close one:
+`color: expected one of "Red", "Blue", got "red" (did you mean "Red"?)`.
 
 Invalid keys, keys nested more than 32 levels deep, and keys that mix objects and sequences (`p=1&p.number=2`) throw
 `QuersonException`.
@@ -254,8 +259,9 @@ case class Email(value: String)
 
 given QueryStringRW[Email] =
   QueryStringRW[String].emap { text =>
-    Either.cond(text.contains("@"), Email(text), "is not an email")
+    Either.cond(text.contains("@"), Email(text), "must contain @")
   }(_.value)
+// email: must contain @, got "amira"
 
 given QueryStringRW[java.util.Currency] =
   QueryStringRW[String].bimap(java.util.Currency.getInstance)(_.getCurrencyCode)
@@ -263,7 +269,7 @@ given QueryStringRW[java.util.Currency] =
 
 A mapped instance has no default value; add one with `.withDefault(value)`.
 
-Type errors name the type an instance was mapped from ("invalid Int"). Name your own type, and show an example of the
+Type errors name the type an instance was mapped from ("expected Int"). Name your own type, and show an example of the
 expected form, with `withName` and `withExample`:
 
 ```scala
@@ -271,7 +277,7 @@ case class UserId(value: Int)
 
 given QueryStringRW[UserId] =
   QueryStringRW[Int].bimap(UserId(_))(_.value).withName("UserId").withExample("42")
-// Key 'id' with value 'abc' invalid UserId, expected like '42'
+// id: expected UserId like '42', got "abc"
 ```
 
 Dates, times, durations, periods and UUIDs show an example of their format by default.

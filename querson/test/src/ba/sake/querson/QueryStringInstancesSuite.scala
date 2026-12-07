@@ -38,11 +38,11 @@ class QueryStringInstancesSuite extends munit.FunSuite {
     assertEquals(
       ex.errors,
       Seq(
-        ParseError("f", "invalid Float", Some("x")),
-        ParseError("s", "invalid Short", Some("40000")),
-        ParseError("b", "invalid Byte", Some("128")),
-        ParseError("bi", "invalid BigInt", Some("1.5")),
-        ParseError("bd", "invalid BigDecimal", Some("1e"))
+        ParseError("f", "expected Float, got \"x\"", Some("x")),
+        ParseError("s", "expected Short, got \"40000\"", Some("40000")),
+        ParseError("b", "expected Byte, got \"128\"", Some("128")),
+        ParseError("bi", "expected BigInt, got \"1.5\"", Some("1.5")),
+        ParseError("bd", "expected BigDecimal, got \"1e\"", Some("1e"))
       )
     )
   }
@@ -81,25 +81,25 @@ class QueryStringInstancesSuite extends munit.FunSuite {
     assertEquals(
       ex.errors,
       Seq(
-        ParseError("time", "invalid LocalTime, expected like '10:15:30'", Some("25:00")),
+        ParseError("time", "expected LocalTime like '10:15:30', got \"25:00\"", Some("25:00")),
         ParseError(
           "odt",
-          "invalid OffsetDateTime, expected like '2024-01-31T10:15:30+01:00'",
+          "expected OffsetDateTime like '2024-01-31T10:15:30+01:00', got \"2024-01-31T10:15:30\"",
           Some("2024-01-31T10:15:30")
         ),
-        ParseError("offset", "invalid ZoneOffset, expected like '+01:00'", Some("CET")),
-        ParseError("ym", "invalid YearMonth, expected like '2024-01'", Some("2024-13")),
-        ParseError("year", "invalid Year, expected like '2024'", Some("24x")),
+        ParseError("offset", "expected ZoneOffset like '+01:00', got \"CET\"", Some("CET")),
+        ParseError("ym", "expected YearMonth like '2024-01', got \"2024-13\"", Some("2024-13")),
+        ParseError("year", "expected Year like '2024', got \"24x\"", Some("24x")),
         ParseError(
           "day",
-          "Enum value not found: 'monday'. Possible values: 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', " +
-            "'SATURDAY', 'SUNDAY'",
+          """expected one of "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", … (2 more), got "monday" """ +
+            """(did you mean "MONDAY"?)""",
           Some("monday")
         ),
         ParseError(
           "month",
-          "Enum value not found: 'Dec'. Possible values: 'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', " +
-            "'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'",
+          """expected one of "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", … (7 more), got "Dec" """ +
+            """(did you mean "DECEMBER"?)""",
           Some("Dec")
         )
       )
@@ -118,6 +118,6 @@ class QueryStringInstancesSuite extends munit.FunSuite {
     val ex = intercept[ParsingException] {
       "list=1&list=x&vector=a".parseQueryString[QueryCollections]()
     }
-    assertEquals(ex.errors, Seq(ParseError("list[1]", "invalid Int", Some("x"))))
+    assertEquals(ex.errors, Seq(ParseError("list[1]", "expected Int, got \"x\"", Some("x"))))
   }
 }

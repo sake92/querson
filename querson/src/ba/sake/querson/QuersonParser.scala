@@ -79,7 +79,7 @@ private[querson] object QuersonParser {
     val scanner = KeyScanner(key)
     val first = scanner.next()
     if KeyScanner.index(first) != NotAnIndex then
-      throw QuersonException(s"Key '${ParseError.shown(key)}' can not start with an index")
+      throw QuersonException(s"Key ${QueryStringRW.quoted(key)} can not start with an index")
     var obj: ObjBuilder = root
     var name: String = first
     var seq: SeqBuilder | Null = null
@@ -118,11 +118,11 @@ private[querson] object QuersonParser {
     obj.fields.getOrElseUpdate(name, ObjBuilder()) match
       case o: ObjBuilder => o
       case _: SeqBuilder =>
-        throw QuersonException(s"Unmergeable objects in key '${ParseError.shown(key)}': sequence and object")
+        throw QuersonException(s"Unmergeable objects in key ${QueryStringRW.quoted(key)}: sequence and object")
 
   private def seqField(key: String, obj: ObjBuilder, name: String): SeqBuilder =
     obj.fields.getOrElseUpdate(name, SeqBuilder()) match
       case s: SeqBuilder => s
       case _: ObjBuilder =>
-        throw QuersonException(s"Unmergeable objects in key '${ParseError.shown(key)}': object and sequence")
+        throw QuersonException(s"Unmergeable objects in key ${QueryStringRW.quoted(key)}: object and sequence")
 }

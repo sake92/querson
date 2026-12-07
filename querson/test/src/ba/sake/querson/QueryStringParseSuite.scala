@@ -208,7 +208,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       assertEquals(
         ex.errors.toSet,
         Seq("str", "int", "uuid", "url", "instant", "ldt", "duration", "period")
-          .map(ParseError(_, "is missing", None))
+          .map(ParseError(_, "missing", None))
           .toSet
       )
     }
@@ -230,14 +230,14 @@ class QueryStringParseSuite extends munit.FunSuite {
       assertEquals(
         ex.errors,
         Seq(
-          ParseError("str", "is missing", None),
-          ParseError("int", "invalid Int", Some("not_an_int")),
-          ParseError("uuid", "invalid UUID, expected like '123e4567-e89b-12d3-a456-426614174000'", Some("uuidddd_NOT")),
-          ParseError("url", "invalid URI", Some(":://example.com")),
-          ParseError("instant", "invalid Instant, expected like '2024-01-31T10:15:30Z'", Some("2007-12-03T10:15:30")),
-          ParseError("ldt", "invalid LocalDateTime, expected like '2024-01-31T10:15:30'", Some("2007-12-03Hmm10:15:30")),
-          ParseError("duration", "invalid Duration, expected like 'PT1H30M'", Some("PT5H2S_")),
-          ParseError("period", "invalid Period, expected like 'P1Y2M3D'", Some("P4_M1D"))
+          ParseError("str", "missing", None),
+          ParseError("int", "expected Int, got \"not_an_int\"", Some("not_an_int")),
+          ParseError("uuid", "expected UUID like '123e4567-e89b-12d3-a456-426614174000', got \"uuidddd_NOT\"", Some("uuidddd_NOT")),
+          ParseError("url", "expected URI, got \":://example.com\"", Some(":://example.com")),
+          ParseError("instant", "expected Instant like '2024-01-31T10:15:30Z', got \"2007-12-03T10:15:30\"", Some("2007-12-03T10:15:30")),
+          ParseError("ldt", "expected LocalDateTime like '2024-01-31T10:15:30', got \"2007-12-03Hmm10:15:30\"", Some("2007-12-03Hmm10:15:30")),
+          ParseError("duration", "expected Duration like 'PT1H30M', got \"PT5H2S_\"", Some("PT5H2S_")),
+          ParseError("period", "expected Period like 'P1Y2M3D', got \"P4_M1D\"", Some("P4_M1D"))
         )
       )
     }
@@ -248,7 +248,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       }
       assertEquals(
         ex.errors,
-        Seq(ParseError("color", "Enum value not found: 'Yellow'. Possible values: 'Red', 'Blue'", Some("Yellow")))
+        Seq(ParseError("color", """expected one of "Red", "Blue", got "Yellow"""", Some("Yellow")))
       )
     }
 
@@ -257,7 +257,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       val ex = intercept[ParsingException] {
         Map().parseQueryString[QueryNested]()
       }
-      assertEquals(ex.errors, Seq(ParseError("search", "is missing", None), ParseError("p", "is missing", None)))
+      assertEquals(ex.errors, Seq(ParseError("search", "missing", None), ParseError("p", "missing", None)))
     }
 
     locally {
@@ -266,7 +266,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       }
       assertEquals(
         ex.errors,
-        Seq(ParseError("search", "is missing", None), ParseError("p", "should be Page but it is sequence", None))
+        Seq(ParseError("search", "missing", None), ParseError("p", "expected Page, got a list", None))
       )
     }
 
@@ -276,7 +276,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       }
       assertEquals(
         ex.errors,
-        Seq(ParseError("p.number", "invalid Int", Some("3a")), ParseError("p.size", "is missing", None))
+        Seq(ParseError("p.number", "expected Int, got \"3a\"", Some("3a")), ParseError("p.size", "missing", None))
       )
     }
   }
@@ -308,7 +308,7 @@ class QueryStringParseSuite extends munit.FunSuite {
     val invalid = intercept[ParsingException] {
       Map("opt" -> Seq("not_an_int")).parseQueryString[(opt: Option[Int])]()
     }
-    assertEquals(invalid.errors, Seq(ParseError("opt[0]", "invalid Int", Some("not_an_int"))))
+    assertEquals(invalid.errors, Seq(ParseError("opt[0]", "expected Int, got \"not_an_int\"", Some("not_an_int"))))
   }
 
   test("parse and write Option wrapping a named tuple") {
@@ -330,7 +330,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       Map("person.name" -> Seq("Ada"), "person.age" -> Seq("not_an_int"))
         .parseQueryString[(person: Option[Named])]()
     }
-    assertEquals(noBracketsInvalid.errors, Seq(ParseError("person.age", "invalid Int", Some("not_an_int"))))
+    assertEquals(noBracketsInvalid.errors, Seq(ParseError("person.age", "expected Int, got \"not_an_int\"", Some("not_an_int"))))
 
     val absent = Map.empty[String, Seq[String]].parseQueryString[(person: Option[Named])]()
     assertEquals(absent, (person = None))
@@ -342,7 +342,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       Map("person[0].name" -> Seq("Ada"), "person[0].age" -> Seq("not_an_int"))
         .parseQueryString[(person: Option[Named])]()
     }
-    assertEquals(invalid.errors, Seq(ParseError("person[0].age", "invalid Int", Some("not_an_int"))))
+    assertEquals(invalid.errors, Seq(ParseError("person[0].age", "expected Int, got \"not_an_int\"", Some("not_an_int"))))
 
     val nested: (person: Option[Option[Named]]) = (person = Some(Some((name = "Ada", age = 37))))
     assertEquals(

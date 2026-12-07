@@ -91,23 +91,18 @@ final class InvalidQueryStringException private[querson] (msg: String) extends Q
 
 /** The query params don't fit the expected type. Reports up to 10 errors. */
 final class ParsingException private[querson] (val errors: Seq[ParseError])
-    extends QuersonException("Query string parsing error: " + errors.map(_.text).mkString("; "))
+    extends QuersonException(errors.map(_.text).mkString("; "))
 
 private[querson] object ParsingException {
   def apply(errors: Seq[ParseError]): ParsingException = new ParsingException(errors)
   def apply(error: ParseError): ParsingException = new ParsingException(Seq(error))
 }
 
-/** An invalid or missing value at key `path`, like `p.number` or `tags[1]` */
+/** One problem in the query params: where (`path`, like `p.number` or `tags[1]`, empty for the whole query), what
+  * (`msg`, like `expected Int, got "x"`), and the value found there, if any.
+  */
 case class ParseError(path: String, msg: String, value: Option[Any] = None) {
 
-  /** A message for people; a long value is cut to 100 characters */
-  def text: String = value match {
-    case Some(v) => s"Key '$path' with value '${ParseError.shown(v.toString)}' $msg"
-    case None    => s"Key '$path' $msg"
-  }
-}
-
-object ParseError {
-  private[querson] def shown(text: String): String = if text.length > 100 then text.take(100) + "..." else text
+  /** "p.number: expected Int, got "x"" */
+  def text: String = if path.isEmpty then msg else s"$path: $msg"
 }
