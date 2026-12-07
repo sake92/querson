@@ -156,9 +156,9 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   /** `None` when there is no value or one empty one (`?opt=`), else reads what `T` reads */
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Option[T]] with {
     private[querson] def parse(path: String, node: QueryNode): Option[T] = node match
-      case _ if QueryNode.isEmpty(node)  => None
-      case s: SeqNode if s.length == 1 => Some(rw.parse(s"$path[0]", s(0)))
-      case other                       => Some(rw.parse(path, other))
+      case _ if QueryNode.isEmpty(node) => None
+      case s: SeqNode if s.length == 1  => Some(rw.parse(s"$path[0]", s(0)))
+      case other                        => Some(rw.parse(path, other))
 
     private[querson] def write(key: String, value: Option[T], out: QueryStringWriter): Unit =
       value.foreach(v => rw.write(out.itemKey(key, 0), v, out))
@@ -277,6 +277,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           defaultValues[T],
           flattenedFields[T],
           delimiters[T],
+          otherField[T],
           args => p.fromProduct(Tuple.fromArray(args))
         )
       case s: Mirror.SumOf[T] =>
@@ -389,7 +390,11 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
       val cls = tpe.typeSymbol
       params(cls).flatMap { param =>
         val fieldLocation = s"$location.${param.name}"
-        if param.hasAnnotation(flattenAnnotation) then {
+        if param.hasAnnotation(TypeRepr.of[other].typeSymbol) then {
+          if ancestors.size > 1 then
+            report.errorAndAbort(s"@other is not supported in a @flatten class: $fieldLocation")
+          Nil
+        } else if param.hasAnnotation(flattenAnnotation) then {
           val field = cls.caseFields.find(_.name == param.name).getOrElse(param)
           val fieldTpe = tpe.memberType(field).widenTermRefByName.dealias
           val fieldCls = fieldTpe.typeSymbol
@@ -442,6 +447,35 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     '{ Array[String | Null](${ Varargs(separators) }*) }
   }
 
+  /** The index of the `@other` field, or -1. Checks at compile time that there is at most one, of type `Map[String,
+    * Seq[String]]`, and not also `@flatten` or `@delimited`.
+    */
+  private inline def otherField[T]: Int = ${ otherFieldExpr[T] }
+
+  private def otherFieldExpr[T: Type](using Quotes): Expr[Int] = {
+    import quotes.reflect.*
+    val tpe = TypeRepr.of[T].dealias
+    val cls = tpe.typeSymbol
+    val params = cls.primaryConstructor.paramSymss.flatten.filter(_.isTerm)
+    val others = params.zipWithIndex.filter((param, _) => param.hasAnnotation(TypeRepr.of[other].typeSymbol))
+    if others.length > 1 then
+      report.errorAndAbort(
+        s"Only one @other field is allowed: ${others.map(o => s"${cls.name}.${o._1.name}").mkString(", ")}"
+      )
+    others.headOption match
+      case None => Expr(-1)
+      case Some((param, index)) =>
+        val location = s"${cls.name}.${param.name}"
+        if param.hasAnnotation(TypeRepr.of[flatten].typeSymbol) then
+          report.errorAndAbort(s"Cannot combine @flatten and @other on $location")
+        if param.hasAnnotation(TypeRepr.of[delimited].typeSymbol) then
+          report.errorAndAbort(s"Cannot combine @delimited and @other on $location")
+        val field = cls.caseFields.find(_.name == param.name).getOrElse(param)
+        if !(tpe.memberType(field).widenTermRefByName.dealias =:= TypeRepr.of[Map[String, Seq[String]]]) then
+          report.errorAndAbort(s"@other requires Map[String, Seq[String]]: $location")
+        Expr(index)
+  }
+
   /** Reports a node that is not what `expected` reads: "expected Page, got "5"", "expected Int, got an object" */
   private[querson] def wrongShape(path: String, expected: String, example: String | Null, node: QueryNode): Nothing = {
     val value: String | Null = node match
@@ -488,6 +522,7 @@ private[querson] trait LowPriorityQueryStringRWInstances {
       Array.fill(fieldLabels.length)(None),
       Array.fill(fieldLabels.length)(false),
       Array.fill[String | Null](fieldLabels.length)(null),
+      -1,
       args => Tuple.fromArray(args).asInstanceOf[T]
     )
   }
@@ -507,8 +542,17 @@ private[querson] final class ProductRW[T](
     defaults: Array[Option[() => Any]],
     flattened: Array[Boolean],
     delimiters: Array[String | Null],
+    other: Int,
     construct: Array[Any] => T
 ) extends QueryStringRW[T] {
+
+  /** The names this class reads from its object, its flattened fields' included */
+  private[querson] lazy val knownNames: Set[String] =
+    labels.indices.iterator.flatMap { i =>
+      if flattened(i) then instances(i).asInstanceOf[ProductRW[?]].knownNames
+      else if i == other then Nil
+      else List(labels(i))
+    }.toSet
 
   flattened.indices.foreach { i =>
     if flattened(i) && !instances(i).isInstanceOf[ProductRW[?]] then
@@ -524,7 +568,7 @@ private[querson] final class ProductRW[T](
         val label = labels(i)
         def keyPath = if path.isEmpty then label else s"$path.$label"
         val field =
-          if flattened(i) then null
+          if flattened(i) || i == other then null
           else {
             val values = obj.get(label)
             val separator = delimiters(i)
@@ -532,7 +576,8 @@ private[querson] final class ProductRW[T](
           }
         errors.collect {
           args(i) =
-            if flattened(i) then
+            if i == other then OtherKeys.read(obj, knownNames)
+            else if flattened(i) then
               // reads its fields from this object; its own default only when none of them are here
               defaults(i) match
                 case Some(default) if !instances(i).matches(obj) => default()
@@ -561,7 +606,9 @@ private[querson] final class ProductRW[T](
     while i < labels.length do {
       val fieldKey = if flattened(i) then key else out.fieldKey(key, labels(i))
       val separator = delimiters(i)
-      if separator == null then instances(i).write(fieldKey, product.productElement(i), out)
+      if i == other then
+        OtherKeys.write(key, product.productElement(i).asInstanceOf[Map[String, Seq[String]]], knownNames, out)
+      else if separator == null then instances(i).write(fieldKey, product.productElement(i), out)
       else DelimitedValues.write(fieldKey, product.productElement(i), instances(i), separator, out)
       i += 1
     }
@@ -569,7 +616,9 @@ private[querson] final class ProductRW[T](
 
   override def matches(node: QueryNode): Boolean = node match
     case obj: ObjNode =>
-      labels.indices.exists(i => if flattened(i) then instances(i).matches(obj) else obj.contains(labels(i)))
+      labels.indices.exists { i =>
+        if flattened(i) then instances(i).matches(obj) else i != other && obj.contains(labels(i))
+      }
     case _ => false
 }
 
@@ -618,6 +667,41 @@ private[querson] object DelimitedValues {
       out.add(key, values.mkString(separator))
     }
   }
+}
+
+/** An `@other` field: the params no other field reads, keyed relative to their object, like `utm_source` or `f.x` */
+private[querson] object OtherKeys {
+
+  def read(obj: ObjNode, known: Set[String]): Map[String, Seq[String]] = {
+    val acc = mutable.LinkedHashMap.empty[String, mutable.ArrayBuffer[String]]
+    def add(key: String, value: String): Unit = acc.getOrElseUpdate(key, mutable.ArrayBuffer.empty) += value
+    // objects with dots; a sequence of simple values under its key, else each item with its index, so it reads back
+    def render(key: String, node: QueryNode): Unit = node match
+      case v: ValueNode => add(key, v.value)
+      case s: SeqNode =>
+        val items = (0 until s.length).map(s(_))
+        if items.forall(_.isInstanceOf[ValueNode]) then {
+          val values = acc.getOrElseUpdate(key, mutable.ArrayBuffer.empty)
+          items.foreach(item => values += item.asInstanceOf[ValueNode].value)
+        } else items.zipWithIndex.foreach((item, i) => render(s"$key[$i]", item))
+      case o: ObjNode => o.names.foreach(name => render(s"$key.$name", o.get(name).nn))
+    obj.names.foreach(name => if !known.contains(name) then render(name, obj.get(name).nn))
+    acc.iterator.map((key, values) => key -> values.toList).toMap
+  }
+
+  /** Each key in the configured style, after `key`; a key that a field reads is an error, as it would be read twice */
+  def write(key: String, values: Map[String, Seq[String]], known: Set[String], out: QueryStringWriter): Unit =
+    values.foreach { (otherKey, otherValues) =>
+      val segments = KeyScanner.segments(otherKey)
+      if known.contains(segments.head) then
+        throw QuersonException(s"@other key ${QueryStringRW.quoted(otherKey)} is also read by a field")
+      if KeyScanner.index(segments.head) != KeyScanner.NotAnIndex then
+        throw QuersonException(s"@other key ${QueryStringRW.quoted(otherKey)} can't start with an index")
+      val fullKey = segments.foldLeft(key) { (acc, segment) =>
+        if KeyScanner.index(segment) == KeyScanner.NotAnIndex then out.fieldKey(acc, segment) else s"$acc[$segment]"
+      }
+      otherValues.foreach(out.add(fullKey, _))
+    }
 }
 
 /** `left | right`: reads `right` when only it matches, else tries `left` first */

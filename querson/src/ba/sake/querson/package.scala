@@ -93,6 +93,11 @@ final class flatten extends scala.annotation.StaticAnnotation
   */
 final class delimited(separator: String) extends scala.annotation.StaticAnnotation
 
+/** Collects the params no other field reads, in a `Map[String, Seq[String]]`, and writes them back: keep the rest of a
+  * URL, like `utm_source`, without modelling it. Keys are relative to the object, like `utm_source` or `f.x`.
+  */
+final class other extends scala.annotation.StaticAnnotation
+
 /* exceptions */
 sealed class QuersonException(msg: String) extends Exception(msg)
 

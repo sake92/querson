@@ -68,3 +68,5 @@ case class Tagged(
     q: String = ""
 ) derives QueryStringRW
 case class TaggedInObject(filter: Tagged) derives QueryStringRW
+case class Listing(q: String = "", @flatten paging: Paging, @other rest: Map[String, Seq[String]]) derives QueryStringRW
+case class ListingInObject(listing: Listing) derives QueryStringRW

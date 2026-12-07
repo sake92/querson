@@ -79,7 +79,7 @@ is a default: `"page=".parseQueryString[(page: Option[Int])]()` is `(page = None
 is: an empty `String`, or an error for `Int`.
 
 A single value, like `page: Int` or `opt: Option[Int]`, must not be repeated: `page=1&page=2` is the error
-`page: expected one value, got 2 values`. Keys that no field reads are ignored.
+`page: expected one value, got 2 values`. Keys that no field reads are ignored, or kept with [`@other`](#other-params).
 
 Missing required fields and invalid primitive values throw `ParsingException`, which contains the collected
 `ParseError` values:
@@ -190,6 +190,28 @@ itself is used only when none of its fields are present. `@flatten` nests, and w
 
 The flattened type must be a case class that derives `QueryStringRW`. Two fields reading the same key, and a class
 flattened into itself, are compile errors. Named tuple fields can't be annotated, so `@flatten` is for case classes.
+
+## Other params
+
+An `@other` field of type `Map[String, Seq[String]]` collects the params that no other field reads, and writes them
+back. Use it to keep the rest of a URL without modelling it, like tracking params in a "next page" link:
+
+```scala
+case class Listing(q: String, page: Int = 1, @other rest: Map[String, Seq[String]]) derives QueryStringRW
+
+val listing = "q=scala&page=2&utm_source=mail".parseQueryString[Listing]()
+// Listing("scala", 2, Map("utm_source" -> Seq("mail")))
+
+listing.copy(page = 3).toQueryString()
+// q=scala&page=3&utm_source=mail
+```
+
+Keys are relative to the object the field is in. Nested ones are keyed with dots, and objects in sequences with their
+index (`f.a`, `s[0].x`), and are written back in the configured style. To be strict about unknown params, check that
+`rest` holds only the keys you expect.
+
+Only one `@other` field is allowed per class, and not in a `@flatten` class. Writing a key that a field reads, or that
+can't be read back (like `a b`), throws `QuersonException`.
 
 ## Sequences
 
