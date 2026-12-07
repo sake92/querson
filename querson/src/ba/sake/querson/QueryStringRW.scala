@@ -118,6 +118,16 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   given QueryStringRW[Int] = FromStringRW("Int", null, _.toIntOption)
   given QueryStringRW[Long] = FromStringRW("Long", null, _.toLongOption)
   given QueryStringRW[Double] = FromStringRW("Double", null, _.toDoubleOption)
+  given QueryStringRW[Float] = FromStringRW("Float", null, _.toFloatOption)
+  given QueryStringRW[Short] = FromStringRW("Short", null, _.toShortOption)
+  given QueryStringRW[Byte] = FromStringRW("Byte", null, _.toByteOption)
+
+  /** Parsing a long digit string takes superlinear time, so longer values are rejected as invalid */
+  private val MaxBigNumberLength = 1000
+  given QueryStringRW[BigInt] = FromStringRW("BigInt", null, bigNumber(BigInt(_)))
+  given QueryStringRW[BigDecimal] = FromStringRW("BigDecimal", null, bigNumber(BigDecimal(_)))
+  private def bigNumber[T](parse: String => T)(str: String): Option[T] =
+    if str.length > MaxBigNumberLength then None else Try(parse(str)).toOption
   given QueryStringRW[UUID] =
     FromStringRW("UUID", "123e4567-e89b-12d3-a456-426614174000", str => Try(UUID.fromString(str)).toOption)
   given QueryStringRW[URI] = FromStringRW("URI", null, str => Try(URI(str)).toOption)
@@ -128,6 +138,18 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     FromStringRW("LocalDateTime", "2024-01-31T10:15:30", str => Try(LocalDateTime.parse(str)).toOption)
   given QueryStringRW[Duration] = FromStringRW("Duration", "PT1H30M", str => Try(Duration.parse(str)).toOption)
   given QueryStringRW[Period] = FromStringRW("Period", "P1Y2M3D", str => Try(Period.parse(str)).toOption)
+  given QueryStringRW[LocalTime] = FromStringRW("LocalTime", "10:15:30", str => Try(LocalTime.parse(str)).toOption)
+  given QueryStringRW[OffsetDateTime] = FromStringRW(
+    "OffsetDateTime",
+    "2024-01-31T10:15:30+01:00",
+    str => Try(OffsetDateTime.parse(str)).toOption
+  )
+  given QueryStringRW[ZoneOffset] = FromStringRW("ZoneOffset", "+01:00", str => Try(ZoneOffset.of(str)).toOption)
+  given QueryStringRW[YearMonth] = FromStringRW("YearMonth", "2024-01", str => Try(YearMonth.parse(str)).toOption)
+  given QueryStringRW[Year] = FromStringRW("Year", "2024", str => Try(Year.parse(str)).toOption)
+  given QueryStringRW[DayOfWeek] =
+    enumRW("DayOfWeek", DayOfWeek.values.map(_.name), DayOfWeek.values.toList, _.ordinal)
+  given QueryStringRW[Month] = enumRW("Month", Month.values.map(_.name), Month.values.toList, _.ordinal)
 
   /* collections */
 
@@ -157,6 +179,26 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
     override private[querson] def default: Option[Seq[T]] = Some(Seq.empty)
     private[querson] def typeName: String = "Seq"
+  }
+
+  given [T](using rw: QueryStringRW[T]): QueryStringRW[List[T]] with {
+    private[querson] def parse(path: String, node: QueryNode): List[T] = parseItems(path, node, "List").toList
+
+    private[querson] def write(key: String, values: List[T], out: QueryStringWriter): Unit =
+      writeItems(key, values, out)
+
+    override private[querson] def default: Option[List[T]] = Some(Nil)
+    private[querson] def typeName: String = "List"
+  }
+
+  given [T](using rw: QueryStringRW[T]): QueryStringRW[Vector[T]] with {
+    private[querson] def parse(path: String, node: QueryNode): Vector[T] = parseItems(path, node, "Vector")
+
+    private[querson] def write(key: String, values: Vector[T], out: QueryStringWriter): Unit =
+      writeItems(key, values, out)
+
+    override private[querson] def default: Option[Vector[T]] = Some(Vector.empty)
+    private[querson] def typeName: String = "Vector"
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Set[T]] with {

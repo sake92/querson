@@ -231,19 +231,20 @@ Querson includes read/write instances for:
 - `Boolean`
 - `Int`
 - `Long`
-- `Double`
+- `Double`, `Float`
+- `Short`, `Byte`
+- `BigInt`, `BigDecimal` (at most 1000 characters)
 - `UUID`
 - `URI`
-- `Instant`
-- `LocalDate`
-- `LocalDateTime`
+- `Instant`, `OffsetDateTime`, `ZoneOffset`
+- `LocalDate`, `LocalDateTime`, `LocalTime`
+- `Year`, `YearMonth`, `Month`, `DayOfWeek` (`Month` and `DayOfWeek` by name, like `JANUARY` and `MONDAY`)
 - `Duration`
 - `Period`
 - `Option[T]`
-- `Seq[T]`
+- `Seq[T]`, `List[T]`, `Vector[T]`
 - `Set[T]`
 - Scala enums and singleton literal types
-- JVM `URL`
 
 Add custom types by mapping an existing instance. `bimap(read)(write)` reports an exception thrown by `read` as a
 `ParseError` at the value's key; `emap` lets `read` return `Left(message)` instead:
