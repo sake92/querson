@@ -91,7 +91,7 @@ class QueryStringParseSuite extends munit.FunSuite {
     Seq[(Map[String, Seq[String]], QuerySeq)](
       (Map(), QuerySeq(Seq())),
       (Map("a" -> Seq()), QuerySeq(Seq())),
-      (Map("a" -> Seq("")), QuerySeq(Seq(""))),
+      (Map("a" -> Seq("")), QuerySeq(Seq())), // a single empty value is empty, like `Option`
       (Map("a" -> Seq("a1")), QuerySeq(Seq("a1"))),
       (Map("a" -> Seq("a1", "a2")), QuerySeq(Seq("a1", "a2"))),
       (Map("a[]" -> Seq("a1", "a2")), QuerySeq(Seq("a1", "a2"))),
@@ -199,6 +199,34 @@ class QueryStringParseSuite extends munit.FunSuite {
       QueryGenericDefaults(5, "generic", Seq.empty)
     )
     assertEquals(Map().parseQueryString[QueryCompanionDefaults](), QueryCompanionDefaults(25))
+  }
+
+  test("an empty value uses the default, like a missing one") {
+    assertEquals(
+      "q=&opt=&seq=".parseQueryString[QueryDefaults](),
+      QueryDefaults("default", None, Seq.empty)
+    )
+    assertEquals(
+      Map("q" -> Seq(), "seq[]" -> Seq("")).parseQueryString[QueryDefaults](),
+      QueryDefaults("default", None, Seq.empty)
+    )
+    assertEquals("search=&p=".parseQueryString[QueryNestedDefaults](), QueryNestedDefaults("default", Page(0, 10)))
+    assertEquals("size=".parseQueryString[QueryCompanionDefaults](), QueryCompanionDefaults(25))
+    assertEquals("page=".parseQueryString[(page: Option[Int])](), (page = None))
+    assertEquals("tags=".parseQueryString[(tags: Seq[Int])](), (tags = Seq.empty))
+
+    // a field default wins over the instance's
+    case class OptDefault(page: Option[Int] = Some(1)) derives QueryStringRW
+    assertEquals("page=".parseQueryString[OptDefault](), OptDefault(Some(1)))
+  }
+
+  test("an empty value without a default is read as it is") {
+    assertEquals("q=".parseQueryString[(q: String)](), (q = ""))
+    val ex = intercept[ParsingException]("page=".parseQueryString[(page: Int)]())
+    assertEquals(ex.errors, Seq(ParseError("page", "expected Int, got \"\"", Some(""))))
+    // several values, one of them empty, are not empty
+    val items = intercept[ParsingException]("tags=1&tags=".parseQueryString[(tags: Seq[Int])]())
+    assertEquals(items.errors, Seq(ParseError("tags[1]", "expected Int, got \"\"", Some(""))))
   }
 
   test("parseQueryString should throw nice errors") {

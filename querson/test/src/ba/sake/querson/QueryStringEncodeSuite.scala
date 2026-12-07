@@ -72,7 +72,10 @@ class QueryStringEncodeSuite extends munit.FunSuite {
     for _ <- 1 to 1000; config <- configs do {
       val value: Values = (
         text = randomText(random),
-        tags = Seq.fill(random.nextInt(4))(randomText(random)),
+        // a single empty value reads as an empty Seq, as `None` does for `Option`
+        tags = Seq.fill(random.nextInt(4))(randomText(random)) match
+          case Seq("") => Seq.empty
+          case tags    => tags,
         page = Page(random.nextInt(), random.nextInt(100)),
         note = Option.when(random.nextBoolean())("note " + randomText(random))
       )

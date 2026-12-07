@@ -418,11 +418,17 @@ private[querson] final class ProductRW[T](
         val field = obj.get(label)
         errors.collect {
           args(i) =
-            if field != null then instances(i).parse(keyPath, field)
+            if field != null && !QueryNode.isEmpty(field) then instances(i).parse(keyPath, field)
             else
+              // missing or empty (`page=`): use a default, else report it; an empty value as the instance reads it
               defaults(i) match
                 case Some(default) => default()
-                case None => instances(i).default.getOrElse(throw ParsingException(ParseError(keyPath, "missing")))
+                case None =>
+                  instances(i).default match
+                    case Some(value) => value
+                    case None =>
+                      if field == null then throw ParsingException(ParseError(keyPath, "missing"))
+                      else instances(i).parse(keyPath, field)
         }
         i += 1
       }

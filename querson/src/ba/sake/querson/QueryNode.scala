@@ -11,6 +11,20 @@ private[querson] object QueryNode {
     if queryStringMap.keysIterator.forall(isFlatKey) then FlatObjNode(queryStringMap)
     else QuersonParser.parse(queryStringMap)
 
+  /** Whether `node` has no value: no values at all, or only one empty one (`page=`, `tags[]=`), as an empty form input
+    * sends. A field with a default reads it as missing.
+    */
+  def isEmpty(node: QueryNode): Boolean = node match
+    case v: ValueNode => v.value.isEmpty
+    case s: SeqNode =>
+      s.length match
+        case 0 => true
+        case 1 =>
+          val value = s.valueAt(0)
+          value != null && value.isEmpty
+        case _ => false
+    case _: ObjNode => false
+
   private def isFlatKey(key: String): Boolean =
     key.nonEmpty && key.forall(KeyScanner.isNameChar) && KeyScanner.index(key) == KeyScanner.NotAnIndex
 }

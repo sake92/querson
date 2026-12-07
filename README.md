@@ -73,8 +73,13 @@ case class SearchParams(q: String, page: Int) derives QueryStringRW
 val params = raw.parseQueryString[SearchParams]()
 ```
 
-An empty or missing value is used by `Option` as `None`. Missing required fields and invalid primitive values throw
-`ParsingException`, which contains the collected `ParseError` values:
+A missing field uses its constructor default, else `None` for `Option` and an empty collection for `Seq`, `List`,
+`Vector` and `Set`. An empty value (`page=`, `tags[]=`), as an empty form input sends, is read the same way when there
+is a default: `"page=".parseQueryString[(page: Option[Int])]()` is `(page = None)`. Without a default it is read as it
+is: an empty `String`, or an error for `Int`.
+
+Missing required fields and invalid primitive values throw `ParsingException`, which contains the collected
+`ParseError` values:
 
 ```scala
 try
