@@ -85,6 +85,15 @@ quoted, and cut to 100 characters. Enums list their cases, and suggest a close o
 Invalid keys, keys nested more than 32 levels deep, and keys that mix objects and sequences (`p=1&p.number=2`) throw
 `QuersonException`.
 
+`parseQueryStringEither` returns the errors of a `ParsingException` instead of throwing it. Exceptions are slow on
+Scala.js and Scala Native, so it is the faster way to reject invalid params there. A query string or key that can't be
+read at all still throws, as above:
+
+```scala
+"page=two".parseQueryStringEither[SearchParams]()
+// Left(Seq(ParseError("q", "missing"), ParseError("page", "expected Int, got \"two\"", Some("two"))))
+```
+
 ## Writing
 
 `toQueryString` writes a URL-encoded query string, and `toQueryStringMap` the raw, unencoded keys and values. Keys

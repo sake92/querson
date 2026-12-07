@@ -16,7 +16,8 @@ import NamedTuple.{AnyNamedTuple, DropNames, Names}
   */
 trait QueryStringRW[T] {
 
-  private[querson] def parse(path: String, node: QueryNode): T
+  /** The value, or the errors: they are returned, not thrown, as exceptions are slow on Scala.js and Scala Native */
+  private[querson] def parse(path: String, node: QueryNode): T | ParseFailure
 
   private[querson] def write(key: String, value: T, out: QueryStringWriter): Unit
 
@@ -41,6 +42,7 @@ trait QueryStringRW[T] {
       (path, value) =>
         try read(value)
         catch {
+          case e: ParsingException => ParseFailure(e.errors)
           case e: QuersonException => throw e
           case NonFatal(e) =>
             QueryStringRW.failed(path, Option(e.getMessage).getOrElse(e.getClass.getSimpleName), value)
@@ -67,7 +69,7 @@ trait QueryStringRW[T] {
   final def withDefault(value: T): QueryStringRW[T] = {
     val self = this
     new QueryStringRW[T] {
-      def parse(path: String, node: QueryNode): T = self.parse(path, node)
+      def parse(path: String, node: QueryNode): T | ParseFailure = self.parse(path, node)
       def write(key: String, v: T, out: QueryStringWriter): Unit = self.write(key, v, out)
       override def default: Option[T] = Some(value)
       override def matches(node: QueryNode): Boolean = self.matches(node)
@@ -88,11 +90,12 @@ trait QueryStringRW[T] {
     case described: DescribedRW[T @unchecked] => DescribedRW(described.inner, described.name, example)
     case _                                    => DescribedRW(this, null, example)
 
-  private[querson] final def mapped[U](read: (String, T) => U, write: U => T): QueryStringRW[U] = {
+  private[querson] final def mapped[U](read: (String, T) => U | ParseFailure, write: U => T): QueryStringRW[U] = {
     val self = this
     val writeU = write
     new QueryStringRW[U] {
-      def parse(path: String, node: QueryNode): U = read(path, self.parse(path, node))
+      def parse(path: String, node: QueryNode): U | ParseFailure =
+        ParseFailure.flatMap(self.parse(path, node))(read(path, _))
       def write(key: String, value: U, out: QueryStringWriter): Unit = self.write(key, writeU(value), out)
       override def matches(node: QueryNode): Boolean = self.matches(node)
       def typeName: String = self.typeName
@@ -155,10 +158,10 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   /** `None` when there is no value or one empty one (`?opt=`), else reads what `T` reads */
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Option[T]] with {
-    private[querson] def parse(path: String, node: QueryNode): Option[T] = node match
+    private[querson] def parse(path: String, node: QueryNode): Option[T] | ParseFailure = node match
       case _ if QueryNode.isEmpty(node) => None
-      case s: SeqNode if s.length == 1  => Some(rw.parse(s"$path[0]", s(0)))
-      case other                        => Some(rw.parse(path, other))
+      case s: SeqNode if s.length == 1  => ParseFailure.map(rw.parse(s"$path[0]", s(0)))(Some(_))
+      case other                        => ParseFailure.map(rw.parse(path, other))(Some(_))
 
     private[querson] def write(key: String, value: Option[T], out: QueryStringWriter): Unit =
       value.foreach(v => rw.write(out.itemKey(key, 0), v, out))
@@ -169,7 +172,8 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Seq[T]] with {
-    private[querson] def parse(path: String, node: QueryNode): Seq[T] = parseItems(path, node, "Seq")
+    private[querson] def parse(path: String, node: QueryNode): Seq[T] | ParseFailure =
+      parseItems(path, node, "Seq")
 
     private[querson] def write(key: String, values: Seq[T], out: QueryStringWriter): Unit =
       writeItems(key, values, out)
@@ -179,7 +183,8 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[List[T]] with {
-    private[querson] def parse(path: String, node: QueryNode): List[T] = parseItems(path, node, "List").toList
+    private[querson] def parse(path: String, node: QueryNode): List[T] | ParseFailure =
+      ParseFailure.map(parseItems(path, node, "List"))(_.toList)
 
     private[querson] def write(key: String, values: List[T], out: QueryStringWriter): Unit =
       writeItems(key, values, out)
@@ -189,7 +194,8 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Vector[T]] with {
-    private[querson] def parse(path: String, node: QueryNode): Vector[T] = parseItems(path, node, "Vector")
+    private[querson] def parse(path: String, node: QueryNode): Vector[T] | ParseFailure =
+      parseItems(path, node, "Vector")
 
     private[querson] def write(key: String, values: Vector[T], out: QueryStringWriter): Unit =
       writeItems(key, values, out)
@@ -199,7 +205,8 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Set[T]] with {
-    private[querson] def parse(path: String, node: QueryNode): Set[T] = parseItems(path, node, "Set").toSet
+    private[querson] def parse(path: String, node: QueryNode): Set[T] | ParseFailure =
+      ParseFailure.map(parseItems(path, node, "Set"))(_.toSet)
 
     private[querson] def write(key: String, values: Set[T], out: QueryStringWriter): Unit =
       writeItems(key, values, out)
@@ -210,17 +217,18 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   /** An object with any keys, `filter.status=open` or `filter[status]=open` */
   given [V](using vrw: QueryStringRW[V]): QueryStringRW[Map[String, V]] with {
-    private[querson] def parse(path: String, node: QueryNode): Map[String, V] = node match
+    private[querson] def parse(path: String, node: QueryNode): Map[String, V] | ParseFailure = node match
       case obj: ObjNode =>
         val acc = Map.newBuilder[String, V]
-        val errors = ParseErrors()
-        obj.names.foreach { name =>
-          errors.collect {
-            acc += name -> vrw.parse(if path.isEmpty then name else s"$path.$name", obj.get(name).nn)
-          }
+        var errors: ParseErrors | Null = null
+        val names = obj.names.iterator
+        while names.hasNext && (errors == null || !errors.full) do {
+          val name = names.next()
+          vrw.parse(if path.isEmpty then name else s"$path.$name", obj.get(name).nn) match
+            case failure: ParseFailure => errors = ParseErrors.add(errors, failure)
+            case value                 => acc += name -> value.asInstanceOf[V]
         }
-        errors.throwIfAny()
-        acc.result()
+        if errors != null then errors.failure else acc.result()
       case other => wrongShape(path, "Map", null, other)
 
     private[querson] def write(key: String, values: Map[String, V], out: QueryStringWriter): Unit =
@@ -240,18 +248,21 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
       k
   }
 
-  private def parseItems[T](path: String, node: QueryNode, expected: String)(using rw: QueryStringRW[T]): Vector[T] =
+  private def parseItems[T](path: String, node: QueryNode, expected: String)(using
+      rw: QueryStringRW[T]
+  ): Vector[T] | ParseFailure =
     node match
       case s: SeqNode =>
         val acc = Vector.newBuilder[T]
-        val errors = ParseErrors()
+        var errors: ParseErrors | Null = null
         var i = 0
-        while i < s.length do {
-          errors.collect(acc += rw.parse(s"$path[$i]", s(i)))
+        while i < s.length && (errors == null || !errors.full) do {
+          rw.parse(s"$path[$i]", s(i)) match
+            case failure: ParseFailure => errors = ParseErrors.add(errors, failure)
+            case value                 => acc += value.asInstanceOf[T]
           i += 1
         }
-        errors.throwIfAny()
-        acc.result()
+        if errors != null then errors.failure else acc.result()
       case other => wrongShape(path, expected, null, other)
 
   private def writeItems[T](key: String, values: Iterable[T], out: QueryStringWriter)(using
@@ -309,14 +320,14 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     val possible = oneOf(labels)
     QueryStringRW[String]
       .mapped(
-        (path, label) =>
-          byLabel.getOrElse(
-            label, {
+        (path, label) => {
+          byLabel.get(label) match
+            case Some(value) => value
+            case None =>
               val suggested = Suggestions.didYouMean(label, labels)
               val note = if suggested == null then "" else s" ($suggested)"
-              throw ParsingException(ParseError(path, s"$possible, got ${quoted(label)}$note", Some(label)))
-            }
-          ),
+              ParseFailure(path, s"$possible, got ${quoted(label)}$note", Some(label))
+        },
         value => labels(ordinal(value))
       )
       .withName(name)
@@ -552,7 +563,12 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
   }
 
   /** Reports a node that is not what `expected` reads: "expected Page, got "5"", "expected Int, got an object" */
-  private[querson] def wrongShape(path: String, expected: String, example: String | Null, node: QueryNode): Nothing = {
+  private[querson] def wrongShape(
+      path: String,
+      expected: String,
+      example: String | Null,
+      node: QueryNode
+  ): ParseFailure = {
     val value: String | Null = node match
       case v: ValueNode                => v.value
       case s: SeqNode if s.length == 1 => s.valueAt(0)
@@ -562,12 +578,12 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
       val actual = node match
         case _: ObjNode => "an object"
         case _          => "a list"
-      throw ParsingException(ParseError(path, s"${expectation(expected, example)}, got $actual"))
+      ParseFailure(path, s"${expectation(expected, example)}, got $actual")
   }
 
   /** Reports `value` at `path`: "problem, got "value"" */
-  private[querson] def failed(path: String, problem: String, value: Any): Nothing =
-    throw ParsingException(ParseError(path, s"$problem, got ${quoted(value.toString)}", Some(value)))
+  private[querson] def failed(path: String, problem: String, value: Any): ParseFailure =
+    ParseFailure(path, s"$problem, got ${quoted(value.toString)}", Some(value))
 
   /** "expected LocalDate like '2024-01-31'", or "expected Int" without an example */
   private[querson] def expectation(name: String, example: String | Null): String =
@@ -634,12 +650,12 @@ private[querson] final class ProductRW[T](
       throw QuersonException(s"@flatten ${labels(i)} of $typeName needs a derived QueryStringRW of a case class")
   }
 
-  def parse(path: String, node: QueryNode): T = node match
+  def parse(path: String, node: QueryNode): T | ParseFailure = node match
     case obj: ObjNode =>
       val args = new Array[Any](labels.length)
-      val errors = ParseErrors()
+      var errors: ParseErrors | Null = null
       var i = 0
-      while i < labels.length do {
+      while i < labels.length && (errors == null || !errors.full) do {
         val label = labels(i)
         def keyPath = if path.isEmpty then label else s"$path.$label"
         val field =
@@ -649,30 +665,30 @@ private[querson] final class ProductRW[T](
             val separator = delimiters(i)
             if values == null || separator == null then values else DelimitedValues.split(values, separator)
           }
-        errors.collect {
-          args(i) =
-            if i == other then OtherKeys.read(obj, knownNames)
-            else if flattened(i) then
-              // reads its fields from this object; its own default only when none of them are here
-              defaults(i) match
-                case Some(default) if !instances(i).matches(obj) => default()
-                case _                                           => instances(i).parse(path, obj)
-            else if field != null && !QueryNode.isEmpty(field) then instances(i).parse(keyPath, field)
-            else
-              // missing or empty (`page=`): use a default, else report it; an empty value as the instance reads it
-              defaults(i) match
-                case Some(default) => default()
-                case None =>
-                  instances(i).default match
-                    case Some(value) => value
-                    case None =>
-                      if field == null then throw ParsingException(ParseError(keyPath, "missing"))
-                      else instances(i).parse(keyPath, field)
-        }
+        val value: Any | ParseFailure =
+          if i == other then OtherKeys.read(obj, knownNames)
+          else if flattened(i) then
+            // reads its fields from this object; its own default only when none of them are here
+            defaults(i) match
+              case Some(default) if !instances(i).matches(obj) => default()
+              case _                                           => instances(i).parse(path, obj)
+          else if field != null && !QueryNode.isEmpty(field) then instances(i).parse(keyPath, field)
+          else
+            // missing or empty (`page=`): use a default, else report it; an empty value as the instance reads it
+            defaults(i) match
+              case Some(default) => default()
+              case None =>
+                instances(i).default match
+                  case Some(value) => value
+                  case None =>
+                    if field == null then ParseFailure(keyPath, "missing")
+                    else instances(i).parse(keyPath, field)
+        value match
+          case failure: ParseFailure => errors = ParseErrors.add(errors, failure)
+          case _                     => args(i) = value
         i += 1
       }
-      errors.throwIfAny()
-      construct(args)
+      if errors != null then errors.failure else construct(args)
     case other => QueryStringRW.wrongShape(path, typeName, null, other)
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = {
@@ -790,13 +806,15 @@ private[querson] final class SumRW[T](
 
   private val caseRW = QueryStringRW.enumRW[Int](typeName, labels, labels.indices.toList, identity)
 
-  def parse(path: String, node: QueryNode): T = node match
+  def parse(path: String, node: QueryNode): T | ParseFailure = node match
     case obj: ObjNode =>
       val keyPath = if path.isEmpty then key else s"$path.$key"
       val caseNode = obj.get(key)
-      if caseNode == null then throw ParsingException(ParseError(keyPath, "missing"))
-      val i = caseRW.parse(keyPath, caseNode)
-      cases(i).parse(path, ObjWithout(obj, key)).asInstanceOf[T]
+      if caseNode == null then ParseFailure(keyPath, "missing")
+      else
+        caseRW.parse(keyPath, caseNode) match
+          case failure: ParseFailure => failure
+          case i => cases(i.asInstanceOf[Int]).parse(path, ObjWithout(obj, key)).asInstanceOf[T | ParseFailure]
     case other => QueryStringRW.wrongShape(path, typeName, null, other)
 
   def write(k: String, value: T, out: QueryStringWriter): Unit = {
@@ -812,7 +830,7 @@ private[querson] final class SumRW[T](
 
 /** A case without fields of a sum type, read from and written as only its discriminator */
 private[querson] final class SingletonCaseRW(value: Any) extends QueryStringRW[Any] {
-  def parse(path: String, node: QueryNode): Any = value
+  def parse(path: String, node: QueryNode): Any | ParseFailure = value
   def write(key: String, value: Any, out: QueryStringWriter): Unit = ()
   def typeName: String = value.toString
 }
@@ -821,11 +839,12 @@ private[querson] final class SingletonCaseRW(value: Any) extends QueryStringRW[A
 private[querson] final class UnionRW[T](left: QueryStringRW[Any], right: QueryStringRW[Any], isLeft: T => Boolean)
     extends QueryStringRW[T] {
 
-  def parse(path: String, node: QueryNode): T =
-    if !left.matches(node) && right.matches(node) then right.parse(path, node).asInstanceOf[T]
+  def parse(path: String, node: QueryNode): T | ParseFailure =
+    if !left.matches(node) && right.matches(node) then right.parse(path, node).asInstanceOf[T | ParseFailure]
     else
-      try left.parse(path, node).asInstanceOf[T]
-      catch case _: QuersonException => right.parse(path, node).asInstanceOf[T]
+      left.parse(path, node) match
+        case _: ParseFailure => right.parse(path, node).asInstanceOf[T | ParseFailure]
+        case value           => value.asInstanceOf[T]
 
   def write(key: String, value: T, out: QueryStringWriter): Unit =
     if isLeft(value) then left.write(key, value, out) else right.write(key, value, out)
@@ -842,18 +861,21 @@ private[querson] final class FromStringRW[T](
     read: String => Option[T]
 ) extends QueryStringRW[T] {
 
-  def parse(path: String, node: QueryNode): T = {
-    val str = node match
-      case v: ValueNode => v.value
-      case s: SeqNode =>
-        val length = s.length
-        if length == 0 then throw ParsingException(ParseError(path, "missing"))
-        if length > 1 then throw ParsingException(ParseError(path, s"expected one value, got $length values"))
+  def parse(path: String, node: QueryNode): T | ParseFailure = node match
+    case v: ValueNode => readValue(path, v.value)
+    case s: SeqNode =>
+      val length = s.length
+      if length == 0 then ParseFailure(path, "missing")
+      else if length > 1 then ParseFailure(path, s"expected one value, got $length values")
+      else
         val value = s.valueAt(0)
-        if value == null then QueryStringRW.wrongShape(path, typeName, example, s(0)) else value
-      case o: ObjNode => QueryStringRW.wrongShape(path, typeName, example, o)
-    read(str).getOrElse(QueryStringRW.failed(path, QueryStringRW.expectation(typeName, example), str))
-  }
+        if value == null then QueryStringRW.wrongShape(path, typeName, example, s(0)) else readValue(path, value)
+    case o: ObjNode => QueryStringRW.wrongShape(path, typeName, example, o)
+
+  private def readValue(path: String, str: String): T | ParseFailure =
+    read(str) match
+      case Some(value) => value
+      case None        => QueryStringRW.failed(path, QueryStringRW.expectation(typeName, example), str)
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = out.add(key, value.toString)
 }
@@ -870,11 +892,10 @@ private[querson] final class DescribedRW[T](
   override def default: Option[T] = inner.default
   override def matches(node: QueryNode): Boolean = inner.matches(node)
 
-  def parse(path: String, node: QueryNode): T =
-    try inner.parse(path, node)
-    catch
-      case pe: ParsingException =>
-        throw ParsingException(pe.errors.map(e => if e.path == path then described(e) else e))
+  def parse(path: String, node: QueryNode): T | ParseFailure =
+    inner.parse(path, node) match
+      case failure: ParseFailure => ParseFailure(failure.errors.map(e => if e.path == path then described(e) else e))
+      case value                 => value
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = inner.write(key, value, out)
 
@@ -889,26 +910,46 @@ private[querson] final class DescribedRW[T](
   }
 }
 
-/** Collects the errors of several values, to report them all at once. Stops at the first `MaxErrors`, so a malicious
-  * query with many invalid values costs no more than a few.
+/** The errors of a failed parse, returned instead of thrown. Never a value of a parsed type. */
+private[querson] final class ParseFailure(val errors: Seq[ParseError])
+
+private[querson] object ParseFailure {
+  def apply(errors: Seq[ParseError]): ParseFailure = new ParseFailure(errors)
+  def apply(path: String, msg: String, value: Option[Any] = None): ParseFailure =
+    new ParseFailure(Seq(ParseError(path, msg, value)))
+
+  /** `f` of the value, or the failure */
+  inline def map[A, B](parsed: A | ParseFailure)(inline f: A => B): B | ParseFailure =
+    parsed match
+      case failure: ParseFailure => failure
+      case value                 => f(value.asInstanceOf[A])
+
+  /** `f` of the value, which may fail too, or the failure */
+  inline def flatMap[A, B](parsed: A | ParseFailure)(inline f: A => B | ParseFailure): B | ParseFailure =
+    parsed match
+      case failure: ParseFailure => failure
+      case value                 => f(value.asInstanceOf[A])
+}
+
+/** Collects the errors of several values, to report them all at once. Created at the first failure, so a successful
+  * parse allocates nothing. Holds at most `MaxErrors`, and callers stop when it is [[full]], so a malicious query with
+  * many invalid values costs no more than a few.
   */
 private final class ParseErrors {
-  private var errors: mutable.ArrayBuffer[ParseError] | Null = null
+  private val errors = mutable.ArrayBuffer.empty[ParseError]
 
-  inline def collect(inline body: Unit): Unit =
-    try body
-    catch {
-      case pe: ParsingException =>
-        val acc = if errors == null then mutable.ArrayBuffer.empty[ParseError] else errors.nn
-        errors = acc
-        acc ++= pe.errors.take(ParseErrors.MaxErrors - acc.length)
-        if acc.length >= ParseErrors.MaxErrors then throwIfAny()
-    }
+  def full: Boolean = errors.length >= ParseErrors.MaxErrors
 
-  def throwIfAny(): Unit =
-    if errors != null then throw ParsingException(errors.nn.toSeq)
+  def failure: ParseFailure = ParseFailure(errors.toSeq)
 }
 
 private object ParseErrors {
   val MaxErrors = 10
+
+  /** `errors`, or new ones when null, with the errors of `failure` added */
+  def add(errors: ParseErrors | Null, failure: ParseFailure): ParseErrors = {
+    val acc = if errors == null then ParseErrors() else errors
+    acc.errors ++= failure.errors.take(MaxErrors - acc.errors.length)
+    acc
+  }
 }

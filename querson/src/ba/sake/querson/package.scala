@@ -5,8 +5,23 @@ extension (queryStringMap: Map[String, Seq[String]]) {
   /** Parses `T` from decoded query params, where each key maps to its raw values.
     */
   def parseQueryString[T]()(using rw: QueryStringRW[T]): T =
-    rw.parse("", QueryNode.root(queryStringMap))
+    parsedOrThrow(rw.parse("", QueryNode.root(queryStringMap)))
+
+  /** Like [[parseQueryString]], but returns the errors instead of throwing a `ParsingException`. Exceptions are slow on
+    * Scala.js and Scala Native, so this is the faster way to reject invalid params there.
+    */
+  def parseQueryStringEither[T]()(using rw: QueryStringRW[T]): Either[Seq[ParseError], T] =
+    parsedOrLeft(rw.parse("", QueryNode.root(queryStringMap)))
 }
+
+/** The value, or the errors thrown once, as a `ParsingException` */
+private def parsedOrThrow[T](parsed: T | ParseFailure): T = parsed match
+  case failure: ParseFailure => throw ParsingException(failure.errors)
+  case value                 => value.asInstanceOf[T]
+
+private def parsedOrLeft[T](parsed: T | ParseFailure): Either[Seq[ParseError], T] = parsed match
+  case failure: ParseFailure => Left(failure.errors)
+  case value                 => Right(value.asInstanceOf[T])
 
 extension (rawQueryString: String) {
 
@@ -36,7 +51,18 @@ extension (rawQueryString: String) {
     *   when the params don't fit `T`
     */
   def parseQueryString[T](maxParams: Int = 1000)(using rw: QueryStringRW[T]): T =
-    rw.parse("", QueryNode.root(rawQueryString.parseQueryStringMap(maxParams)))
+    parsedOrThrow(rw.parse("", QueryNode.root(rawQueryString.parseQueryStringMap(maxParams))))
+
+  /** Like [[parseQueryString]], but returns the errors instead of throwing a `ParsingException`. Exceptions are slow on
+    * Scala.js and Scala Native, so this is the faster way to reject invalid params there.
+    *
+    * @param maxParams
+    *   The most pairs accepted, repeated names included
+    * @throws InvalidQueryStringException
+    *   on a malformed percent escape or more than `maxParams` pairs: the query string can't be decoded at all
+    */
+  def parseQueryStringEither[T](maxParams: Int = 1000)(using rw: QueryStringRW[T]): Either[Seq[ParseError], T] =
+    parsedOrLeft(rw.parse("", QueryNode.root(rawQueryString.parseQueryStringMap(maxParams))))
 }
 
 extension [T](value: T)(using rw: QueryStringRW[T]) {
