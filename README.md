@@ -166,6 +166,28 @@ SearchParams("scala", Page(3, 50)).toQueryString()
 // q=scala&p.number=3&p.size=50
 ```
 
+## Flattening
+
+`@flatten` reads and writes the fields of a nested case class as if they were declared in the enclosing one, without a
+prefix. Use it to share fields, like paging, between many params classes:
+
+```scala
+case class Paging(page: Int = 1, size: Int = 20) derives QueryStringRW
+case class SearchParams(q: String, @flatten paging: Paging) derives QueryStringRW
+
+"q=scala&page=2".parseQueryString[SearchParams]()
+// SearchParams("scala", Paging(2, 20))
+
+SearchParams("scala", Paging(2, 20)).toQueryString()
+// q=scala&page=2&size=20
+```
+
+Errors are reported at the keys as they are in the query (`page`, not `paging.page`). A default on the `@flatten` field
+itself is used only when none of its fields are present. `@flatten` nests, and works inside nested objects too.
+
+The flattened type must be a case class that derives `QueryStringRW`. Two fields reading the same key, and a class
+flattened into itself, are compile errors. Named tuple fields can't be annotated, so `@flatten` is for case classes.
+
 ## Sequences
 
 Repeated keys and bracketed keys are supported:

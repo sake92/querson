@@ -50,3 +50,14 @@ object QueryCompanionDefaults {
 }
 
 case class QueryMap(filter: Map[String, String], counts: Map[String, Int]) derives QueryStringRW
+
+case class Paging(page: Int = 1, size: Int = 20) derives QueryStringRW
+case class Sorting(sort: String, @flatten paging: Paging) derives QueryStringRW
+case class FlatSearch(q: String, @flatten paging: Paging) derives QueryStringRW
+case class FlatNested(@flatten sorting: Sorting, tags: Seq[String]) derives QueryStringRW
+case class FlatDefault(q: String, @flatten paging: Paging = Paging(7, 70)) derives QueryStringRW
+case class Range(min: Int, max: Int) derives QueryStringRW
+case class FlatRequired(q: String, @flatten range: Range) derives QueryStringRW
+case class FlatInObject(search: FlatSearch) derives QueryStringRW
+case class Order(sort: String = "id", desc: Boolean = false) derives QueryStringRW
+case class FlatTwo(q: String, @flatten paging: Paging, @flatten order: Order) derives QueryStringRW

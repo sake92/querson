@@ -83,6 +83,11 @@ enum SeqWriteMode:
 enum ObjWriteMode:
   case Brackets, Dots
 
+/** Reads and writes the fields of a nested case class as if they were declared in the enclosing one, without a prefix:
+  * `case class Search(q: String, @flatten paging: Paging)` reads `q=scala&page=2&size=20`.
+  */
+final class flatten extends scala.annotation.StaticAnnotation
+
 /* exceptions */
 sealed class QuersonException(msg: String) extends Exception(msg)
 

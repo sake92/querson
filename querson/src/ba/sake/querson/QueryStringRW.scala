@@ -278,6 +278,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           labels[p.MirroredElemLabels],
           instances[p.MirroredElemTypes],
           defaultValues[T],
+          flattenedFields[T],
           args => p.fromProduct(Tuple.fromArray(args))
         )
       case s: Mirror.SumOf[T] =>
@@ -375,6 +376,43 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     '{ Array(${ Varargs(terms) }*) }
   }
 
+  /** Which fields are `@flatten`ed. Checks at compile time that each is a case class, not flattened into itself, and
+    * that no two fields, flattened ones' included, read the same key.
+    */
+  private inline def flattenedFields[T]: Array[Boolean] = ${ flattenedFieldsExpr[T] }
+
+  private def flattenedFieldsExpr[T: Type](using Quotes): Expr[Array[Boolean]] = {
+    import quotes.reflect.*
+    val flattenAnnotation = TypeRepr.of[flatten].typeSymbol
+    def params(cls: Symbol): List[Symbol] = cls.primaryConstructor.paramSymss.flatten.filter(_.isTerm)
+
+    /* The keys a case class reads, each with the field it comes from, like `Search.paging.page` */
+    def keys(tpe: TypeRepr, location: String, ancestors: Set[Symbol]): List[(String, String)] = {
+      val cls = tpe.typeSymbol
+      params(cls).flatMap { param =>
+        val fieldLocation = s"$location.${param.name}"
+        if param.hasAnnotation(flattenAnnotation) then {
+          val field = cls.caseFields.find(_.name == param.name).getOrElse(param)
+          val fieldTpe = tpe.memberType(field).widenTermRefByName.dealias
+          val fieldCls = fieldTpe.typeSymbol
+          if !fieldCls.flags.is(Flags.Case) || fieldCls.flags.is(Flags.Module) || fieldCls.isNoSymbol then
+            report.errorAndAbort(s"@flatten requires a case class: $fieldLocation")
+          if ancestors.contains(fieldCls) then report.errorAndAbort(s"Recursive @flatten at $fieldLocation")
+          keys(fieldTpe, fieldLocation, ancestors + fieldCls)
+        } else List(param.name -> fieldLocation)
+      }
+    }
+
+    val tpe = TypeRepr.of[T].dealias
+    val cls = tpe.typeSymbol
+    keys(tpe, cls.name, Set(cls)).groupBy(_._1).toList.sortBy(_._1).foreach { (key, fields) =>
+      if fields.length > 1 then
+        report.error(s"Key '$key' is read by more than one field: ${fields.map(_._2).mkString(", ")}")
+    }
+    val flags = params(cls).map(param => Expr(param.hasAnnotation(flattenAnnotation)))
+    '{ Array(${ Varargs(flags) }*) }
+  }
+
   /** Reports a node that is not what `expected` reads: "expected Page, got "5"", "expected Int, got an object" */
   private[querson] def wrongShape(path: String, expected: String, example: String | Null, node: QueryNode): Nothing = {
     val value: String | Null = node match
@@ -419,6 +457,7 @@ private[querson] trait LowPriorityQueryStringRWInstances {
       fieldLabels,
       instances[DropNames[T]],
       Array.fill(fieldLabels.length)(None),
+      Array.fill(fieldLabels.length)(false),
       args => Tuple.fromArray(args).asInstanceOf[T]
     )
   }
@@ -436,8 +475,14 @@ private[querson] final class ProductRW[T](
     labels: Array[String],
     instances: Array[QueryStringRW[Any]],
     defaults: Array[Option[() => Any]],
+    flattened: Array[Boolean],
     construct: Array[Any] => T
 ) extends QueryStringRW[T] {
+
+  flattened.indices.foreach { i =>
+    if flattened(i) && !instances(i).isInstanceOf[ProductRW[?]] then
+      throw QuersonException(s"@flatten ${labels(i)} of $typeName needs a derived QueryStringRW of a case class")
+  }
 
   def parse(path: String, node: QueryNode): T = node match
     case obj: ObjNode =>
@@ -447,10 +492,15 @@ private[querson] final class ProductRW[T](
       while i < labels.length do {
         val label = labels(i)
         def keyPath = if path.isEmpty then label else s"$path.$label"
-        val field = obj.get(label)
+        val field = if flattened(i) then null else obj.get(label)
         errors.collect {
           args(i) =
-            if field != null && !QueryNode.isEmpty(field) then instances(i).parse(keyPath, field)
+            if flattened(i) then
+              // reads its fields from this object; its own default only when none of them are here
+              defaults(i) match
+                case Some(default) if !instances(i).matches(obj) => default()
+                case _                                           => instances(i).parse(path, obj)
+            else if field != null && !QueryNode.isEmpty(field) then instances(i).parse(keyPath, field)
             else
               // missing or empty (`page=`): use a default, else report it; an empty value as the instance reads it
               defaults(i) match
@@ -472,14 +522,16 @@ private[querson] final class ProductRW[T](
     val product = value.asInstanceOf[Product]
     var i = 0
     while i < labels.length do {
-      instances(i).write(out.fieldKey(key, labels(i)), product.productElement(i), out)
+      val fieldKey = if flattened(i) then key else out.fieldKey(key, labels(i))
+      instances(i).write(fieldKey, product.productElement(i), out)
       i += 1
     }
   }
 
   override def matches(node: QueryNode): Boolean = node match
-    case obj: ObjNode => labels.exists(obj.contains)
-    case _            => false
+    case obj: ObjNode =>
+      labels.indices.exists(i => if flattened(i) then instances(i).matches(obj) else obj.contains(labels(i)))
+    case _ => false
 }
 
 /** `left | right`: reads `right` when only it matches, else tries `left` first */
