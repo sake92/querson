@@ -21,6 +21,7 @@ Arguments after `--` are JMH options on both platforms, including `-p shape=flat
 | Benchmark | Measures |
 | --- | --- |
 | `QuersonBenchmark` | Case-class parsing (`parse`) and writing (`write`) for flat, nested, indexed and repeated keys. |
+| `QueryStringDecodeBenchmark` | Decoding a raw query string into params (`decode`): plain, escaped, repeated and empty values. |
 
 Every source in `src/` must compile on both platforms. SMH needs benchmark methods to return a concrete type
 (`AnyRef`, not `Any`) and benchmark classes to be top-level and not `private`. SMH has no profilers (`-prof`).
@@ -28,6 +29,10 @@ Every source in `src/` must compile on both platforms. SMH needs benchmark metho
 These benchmarks moved here from Sharaf; its results up to `6f4d0bf` include them as `ba.sake.sharaf.QuersonBenchmark`
 and `ba.sake.sharaf.QueryParseBenchmark.parseSumQuery`. On an Apple M1 Pro, `parse` for `nested_dot` measured
 1.53 µs on the JVM and 2.92 µs on Native.
+
+`QueryStringDecodeBenchmark` replaces Sharaf's `UrlQueryBenchmark` (`UrlEncoded.query`, built on `URLDecoder`). On an
+Apple M1 Pro the old decoder took 114–333 ns on the JVM and 242–840 ns on Native, while this one took 65–270 ns and
+108–266 ns.
 
 ## Regressions
 

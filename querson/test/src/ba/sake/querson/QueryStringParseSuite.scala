@@ -73,7 +73,7 @@ class QueryStringParseSuite extends munit.FunSuite {
         QuerySimple("text", None, 42, uuid, URI.create("http://example.com"), instant, ldt, duration, period)
       )
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QuerySimple]
+      val res = qsMap.parseQueryString[QuerySimple]()
       assertEquals(res, expected)
     }
   }
@@ -82,7 +82,7 @@ class QueryStringParseSuite extends munit.FunSuite {
     Seq[(Map[String, Seq[String]], QueryEnum)](
       (Map("color" -> Seq("Red")), QueryEnum(Color.Red))
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QueryEnum]
+      val res = qsMap.parseQueryString[QueryEnum]()
       assertEquals(res, expected)
     }
   }
@@ -105,7 +105,7 @@ class QueryStringParseSuite extends munit.FunSuite {
         QuerySeq(Seq("a0", "a00", "a0_1", "a0_11", "a1", "a3")) // sorted nicely
       )
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QuerySeq]
+      val res = qsMap.parseQueryString[QuerySeq]()
       assertEquals(res, expected)
     }
   }
@@ -133,7 +133,7 @@ class QueryStringParseSuite extends munit.FunSuite {
         ) // sorted nicely
       )
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QuerySeqSeq]
+      val res = qsMap.parseQueryString[QuerySeqSeq]()
       assertEquals(res, expected)
     }
   }
@@ -157,7 +157,7 @@ class QueryStringParseSuite extends munit.FunSuite {
         QueryNested("text", Page(3, 50))
       )
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QueryNested]
+      val res = qsMap.parseQueryString[QueryNested]()
       assertEquals(res, expected)
     }
   }
@@ -173,7 +173,7 @@ class QueryStringParseSuite extends munit.FunSuite {
         QueryDefaults("q1", Some("optValue"), Seq("seq1", "seq2"))
       )
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QueryDefaults]
+      val res = qsMap.parseQueryString[QueryDefaults]()
       assertEquals(res, expected)
     }
 
@@ -187,7 +187,7 @@ class QueryStringParseSuite extends munit.FunSuite {
         QueryNestedDefaults("q1", Page(3, 50))
       )
     ).foreach { case (qsMap, expected) =>
-      val res = qsMap.parseQueryString[QueryNestedDefaults]
+      val res = qsMap.parseQueryString[QueryNestedDefaults]()
       assertEquals(res, expected)
     }
 
@@ -195,16 +195,16 @@ class QueryStringParseSuite extends munit.FunSuite {
 
   test("parseQueryString should fall back to defaults of generic and companion-referencing fields") {
     assertEquals(
-      Map("a" -> Seq("5")).parseQueryString[QueryGenericDefaults[Int]],
+      Map("a" -> Seq("5")).parseQueryString[QueryGenericDefaults[Int]](),
       QueryGenericDefaults(5, "generic", Seq.empty)
     )
-    assertEquals(Map().parseQueryString[QueryCompanionDefaults], QueryCompanionDefaults(25))
+    assertEquals(Map().parseQueryString[QueryCompanionDefaults](), QueryCompanionDefaults(25))
   }
 
   test("parseQueryString should throw nice errors") {
 
     locally {
-      val ex = intercept[ParsingException] { Map().parseQueryString[QuerySimple] }
+      val ex = intercept[ParsingException] { Map().parseQueryString[QuerySimple]() }
       assertEquals(
         ex.errors.toSet,
         Seq("str", "int", "uuid", "url", "instant", "ldt", "duration", "period")
@@ -225,7 +225,7 @@ class QueryStringParseSuite extends munit.FunSuite {
           "duration" -> Seq("PT5H2S_"),
           "period" -> Seq("P4_M1D")
         )
-          .parseQueryString[QuerySimple]
+          .parseQueryString[QuerySimple]()
       }
       assertEquals(
         ex.errors,
@@ -244,7 +244,7 @@ class QueryStringParseSuite extends munit.FunSuite {
 
     locally {
       val ex = intercept[ParsingException] {
-        Map("color" -> Seq("Yellow")).parseQueryString[QueryEnum]
+        Map("color" -> Seq("Yellow")).parseQueryString[QueryEnum]()
       }
       assertEquals(
         ex.errors,
@@ -255,14 +255,14 @@ class QueryStringParseSuite extends munit.FunSuite {
     // nested
     locally {
       val ex = intercept[ParsingException] {
-        Map().parseQueryString[QueryNested]
+        Map().parseQueryString[QueryNested]()
       }
       assertEquals(ex.errors, Seq(ParseError("search", "is missing", None), ParseError("p", "is missing", None)))
     }
 
     locally {
       val ex = intercept[ParsingException] {
-        Map("p" -> Seq()).parseQueryString[QueryNested]
+        Map("p" -> Seq()).parseQueryString[QueryNested]()
       }
       assertEquals(
         ex.errors,
@@ -272,7 +272,7 @@ class QueryStringParseSuite extends munit.FunSuite {
 
     locally {
       val ex = intercept[ParsingException] {
-        Map("search" -> Seq(""), "p.number" -> Seq("3a")).parseQueryString[QueryNested]
+        Map("search" -> Seq(""), "p.number" -> Seq("3a")).parseQueryString[QueryNested]()
       }
       assertEquals(
         ex.errors,
@@ -288,25 +288,25 @@ class QueryStringParseSuite extends munit.FunSuite {
 
   test("parse data derived from another package") {
     import other_package_givens.given
-    val res = Map().parseQueryString[other_package.PageReq]
+    val res = Map().parseQueryString[other_package.PageReq]()
     assertEquals(res, other_package.PageReq(42))
   }
 
   test("parse named tuple") {
-    val res = Map("q" -> Seq("searchme"), "page" -> Seq("42")).parseQueryString[(q: String, page: Int)]
+    val res = Map("q" -> Seq("searchme"), "page" -> Seq("42")).parseQueryString[(q: String, page: Int)]()
     assertEquals(res, (q = "searchme", page = 42))
 
-    val present = Map("opt" -> Seq("value")).parseQueryString[(opt: Option[String])]
+    val present = Map("opt" -> Seq("value")).parseQueryString[(opt: Option[String])]()
     assertEquals(present, (opt = Some("value")))
 
-    val empty = Map("opt" -> Seq("")).parseQueryString[(opt: Option[String])]
+    val empty = Map("opt" -> Seq("")).parseQueryString[(opt: Option[String])]()
     assertEquals(empty, (opt = None))
 
-    val absent = Map.empty[String, Seq[String]].parseQueryString[(opt: Option[String])]
+    val absent = Map.empty[String, Seq[String]].parseQueryString[(opt: Option[String])]()
     assertEquals(absent, (opt = None))
 
     val invalid = intercept[ParsingException] {
-      Map("opt" -> Seq("not_an_int")).parseQueryString[(opt: Option[Int])]
+      Map("opt" -> Seq("not_an_int")).parseQueryString[(opt: Option[Int])]()
     }
     assertEquals(invalid.errors, Seq(ParseError("opt[0]", "invalid Int", Some("not_an_int"))))
   }
@@ -317,68 +317,68 @@ class QueryStringParseSuite extends munit.FunSuite {
     val serialized = value.toQueryStringMap()
     assertEquals(serialized, Map("person[0].name" -> Seq("Ada"), "person[0].age" -> Seq("37")))
 
-    assertEquals(serialized.parseQueryString[(person: Option[Named])], value)
+    assertEquals(serialized.parseQueryString[(person: Option[Named])](), value)
 
     val noBrackets = value.toQueryStringMap(Config(seqWriteMode = SeqWriteMode.NoBrackets))
     assertEquals(
       noBrackets,
       Map("person.name" -> Seq("Ada"), "person.age" -> Seq("37"))
     )
-    assertEquals(noBrackets.parseQueryString[(person: Option[Named])], value)
+    assertEquals(noBrackets.parseQueryString[(person: Option[Named])](), value)
 
     val noBracketsInvalid = intercept[ParsingException] {
       Map("person.name" -> Seq("Ada"), "person.age" -> Seq("not_an_int"))
-        .parseQueryString[(person: Option[Named])]
+        .parseQueryString[(person: Option[Named])]()
     }
     assertEquals(noBracketsInvalid.errors, Seq(ParseError("person.age", "invalid Int", Some("not_an_int"))))
 
-    val absent = Map.empty[String, Seq[String]].parseQueryString[(person: Option[Named])]
+    val absent = Map.empty[String, Seq[String]].parseQueryString[(person: Option[Named])]()
     assertEquals(absent, (person = None))
 
-    val empty = Map("person" -> Seq("")).parseQueryString[(person: Option[Named])]
+    val empty = Map("person" -> Seq("")).parseQueryString[(person: Option[Named])]()
     assertEquals(empty, (person = None))
 
     val invalid = intercept[ParsingException] {
       Map("person[0].name" -> Seq("Ada"), "person[0].age" -> Seq("not_an_int"))
-        .parseQueryString[(person: Option[Named])]
+        .parseQueryString[(person: Option[Named])]()
     }
     assertEquals(invalid.errors, Seq(ParseError("person[0].age", "invalid Int", Some("not_an_int"))))
 
     val nested: (person: Option[Option[Named]]) = (person = Some(Some((name = "Ada", age = 37))))
     assertEquals(
-      nested.toQueryStringMap().parseQueryString[(person: Option[Option[Named]])],
+      nested.toQueryStringMap().parseQueryString[(person: Option[Option[Named]])](),
       nested
     )
   }
 
   test("parse union type") {
     locally {
-      val res = Map("id" -> Seq("myid1")).parseQueryString[(id: String | Int)]
+      val res = Map("id" -> Seq("myid1")).parseQueryString[(id: String | Int)]()
       assertEquals(res, (id = "myid1"))
     }
     locally {
-      val res = Map("stuff" -> Seq("true")).parseQueryString[(stuff: Int | Boolean)]
+      val res = Map("stuff" -> Seq("true")).parseQueryString[(stuff: Int | Boolean)]()
       assertEquals(res, (stuff = true))
     }
     locally {
-      val res1 = Map("color" -> Seq("Red")).parseQueryString[QueryEnum | QuerySeq]
+      val res1 = Map("color" -> Seq("Red")).parseQueryString[QueryEnum | QuerySeq]()
       assertEquals(res1, QueryEnum(Color.Red))
-      val res2 = Map("a" -> Seq("Red")).parseQueryString[QueryEnum | QuerySeq]
+      val res2 = Map("a" -> Seq("Red")).parseQueryString[QueryEnum | QuerySeq]()
       assertEquals(res2, QuerySeq(Seq("Red")))
     }
     locally { // combining named tuples with a union
-       val res1 = Map("firstname" -> Seq("Mujo")).parseQueryString[(firstname: String) | (lastname: String)]
+       val res1 = Map("firstname" -> Seq("Mujo")).parseQueryString[(firstname: String) | (lastname: String)]()
        assertEquals(res1, (firstname = "Mujo"))
-       val res2 = Map("lastname" -> Seq("Hrnjica")).parseQueryString[(firstname: String) | (lastname: String)]
+       val res2 = Map("lastname" -> Seq("Hrnjica")).parseQueryString[(firstname: String) | (lastname: String)]()
        assertEquals(res2, (lastname = "Hrnjica"))
     }
     locally {
-      val res = Map("right" -> Seq("value")).parseQueryString[(left: Option[String]) | (right: String)]
+      val res = Map("right" -> Seq("value")).parseQueryString[(left: Option[String]) | (right: String)]()
       assertEquals(res, (right = "value"))
-      val absent = Map.empty[String, Seq[String]].parseQueryString[(left: Option[String]) | (right: String)]
+      val absent = Map.empty[String, Seq[String]].parseQueryString[(left: Option[String]) | (right: String)]()
       assertEquals(absent, (left = None))
       val ambiguous = Map("left" -> Seq("left"), "right" -> Seq("right"))
-        .parseQueryString[(left: Option[String]) | (right: String)]
+        .parseQueryString[(left: Option[String]) | (right: String)]()
       assertEquals(ambiguous, (left = Some("left")))
     }
     locally {
@@ -387,14 +387,14 @@ class QueryStringParseSuite extends munit.FunSuite {
       type Third = (third: String)
 
       val suppliedFirst = Map("first" -> Seq("one"), "marker" -> Seq("2"))
-        .parseQueryString[First | Second | Third]
+        .parseQueryString[First | Second | Third]()
       assertEquals(suppliedFirst, (first = Some("one"), marker = Some(2)))
 
-      val suppliedThird = Map("third" -> Seq("three")).parseQueryString[First | Second | Third]
+      val suppliedThird = Map("third" -> Seq("three")).parseQueryString[First | Second | Third]()
       assertEquals(suppliedThird, (third = "three"))
     }
     locally {
-      val res = Map("status" -> Seq("2")).parseQueryString[(status: 1 | 2 | 3)]
+      val res = Map("status" -> Seq("2")).parseQueryString[(status: 1 | 2 | 3)]()
       assertEquals(res, (status = 2))
     }
   }

@@ -28,22 +28,22 @@ class QuersonBenchmark {
   @Setup def prepare(): Unit = shape match {
     case "flat" =>
       query = Map("a" -> Seq("13"), "b" -> Seq("42"))
-      read = _.parseQueryString[SumQuery]
+      read = _.parseQueryString[SumQuery]()
     case "flat_large" =>
       query = Map("a" -> Seq("13742"), "b" -> Seq("987654321"))
-      read = _.parseQueryString[SumQuery]
+      read = _.parseQueryString[SumQuery]()
     case "nested_dot" =>
       query = Map("search" -> Seq("text"), "p.number" -> Seq("3"), "p.size" -> Seq("50"))
-      read = _.parseQueryString[NestedQuery]
+      read = _.parseQueryString[NestedQuery]()
     case "nested_bracket" =>
       query = Map("search" -> Seq("other"), "p[number]" -> Seq("4"), "p[size]" -> Seq("20"))
-      read = _.parseQueryString[NestedQuery]
+      read = _.parseQueryString[NestedQuery]()
     case "indexed" =>
       query = Map("a[1]" -> Seq("one"), "a[0]" -> Seq("zero"))
-      read = _.parseQueryString[RepeatedQuery]
+      read = _.parseQueryString[RepeatedQuery]()
     case _ =>
       query = Map("a[]" -> Seq("abc", "def"))
-      read = _.parseQueryString[RepeatedQuery]
+      read = _.parseQueryString[RepeatedQuery]()
   }
 
   @Setup def prepareWrite(): Unit = read(query) match {

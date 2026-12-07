@@ -22,7 +22,7 @@ val params = Map(
   "q" -> Seq("scala"),
   "page" -> Seq("2"),
   "tags" -> Seq("web", "native")
-).parseQueryString[SearchParams]
+).parseQueryString[SearchParams]()
 
 // SearchParams("scala", 2, Seq("web", "native"))
 
@@ -76,7 +76,7 @@ val raw = Map(
   "page" -> Seq("2")
 )
 
-val params = raw.parseQueryString[(q: String, page: Int)]
+val params = raw.parseQueryString[(q: String, page: Int)]()
 ```
 
 The same extension method works with derived case classes:
@@ -84,7 +84,7 @@ The same extension method works with derived case classes:
 ```scala
 case class SearchParams(q: String, page: Int) derives QueryStringRW
 
-val params = raw.parseQueryString[SearchParams]
+val params = raw.parseQueryString[SearchParams]()
 ```
 
 An empty or missing value is used by `Option` as `None`. Missing required fields and invalid primitive values throw
@@ -92,7 +92,7 @@ An empty or missing value is used by `Option` as `None`. Missing required fields
 
 ```scala
 try
-  raw.parseQueryString[SearchParams]
+  raw.parseQueryString[SearchParams]()
 catch
   case ex: ParsingException =>
     ex.errors.foreach: error =>
@@ -104,6 +104,22 @@ key as it appears in the query, like `p.number` or `tags[1]`; its `text` cuts lo
 
 Invalid keys, keys nested more than 32 levels deep, and keys that mix objects and sequences (`p=1&p.number=2`) throw
 `QuersonException`.
+
+### From a raw query string
+
+A raw, URL-encoded query string (without the leading `?`) parses the same way:
+
+```scala
+val params = "q=scala+web&page=2".parseQueryString[SearchParams]()
+// SearchParams("scala web", 2)
+
+val values = "q=scala+web&tags=a&tags=%C4%87".parseQueryStringMap()
+// Map("q" -> Seq("scala web"), "tags" -> Seq("a", "ć"))
+```
+
+Pairs are split on `&`, then on the first `=`, and only then decoded: `+` is a space and `%XX` a UTF-8 byte, with
+malformed UTF-8 replaced by `�`. Malformed escapes (`%`, `%4`, `%ZZ`) and more than 1000 pairs throw
+`InvalidQueryStringException`; pass `maxParams = n` to either method to accept more.
 
 ## Writing
 
@@ -133,13 +149,13 @@ Map(
   "q" -> Seq("scala"),
   "p.number" -> Seq("3"),
   "p.size" -> Seq("50")
-).parseQueryString[SearchParams]
+).parseQueryString[SearchParams]()
 
 Map(
   "q" -> Seq("scala"),
   "p[number]" -> Seq("3"),
   "p[size]" -> Seq("50")
-).parseQueryString[SearchParams]
+).parseQueryString[SearchParams]()
 ```
 
 Writing defaults to dots for nested objects and brackets for sequences:
@@ -156,9 +172,9 @@ Repeated keys and bracketed keys are supported:
 ```scala
 case class Filters(tags: Seq[String]) derives QueryStringRW
 
-Map("tags" -> Seq("scala", "web")).parseQueryString[Filters]
-Map("tags[]" -> Seq("scala", "web")).parseQueryString[Filters]
-Map("tags[0]" -> Seq("scala"), "tags[1]" -> Seq("web")).parseQueryString[Filters]
+Map("tags" -> Seq("scala", "web")).parseQueryString[Filters]()
+Map("tags[]" -> Seq("scala", "web")).parseQueryString[Filters]()
+Map("tags[0]" -> Seq("scala"), "tags[1]" -> Seq("web")).parseQueryString[Filters]()
 ```
 
 Choose the sequence and object key style with `Config`:
@@ -193,7 +209,7 @@ Named tuples derive and use without a wrapper case class:
 val params = Map(
   "q" -> Seq("scala"),
   "page" -> Seq("2")
-).parseQueryString[(q: String, page: Int)]
+).parseQueryString[(q: String, page: Int)]()
 
 params.toQueryString()
 // q=scala&page=2
@@ -205,11 +221,11 @@ Scalar unions and unions of named tuples can be parsed:
 
 ```scala
 val id = Map("id" -> Seq("123"))
-  .parseQueryString[(id: Int | String)]
+  .parseQueryString[(id: Int | String)]()
 // (id = 123)
 
 val filter = Map("lastname" -> Seq("Hrnjica"))
-  .parseQueryString[(firstname: String) | (lastname: String)]
+  .parseQueryString[(firstname: String) | (lastname: String)]()
 // (lastname = "Hrnjica")
 ```
 
