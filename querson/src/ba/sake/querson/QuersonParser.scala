@@ -1,10 +1,10 @@
 package ba.sake.querson
 
 import scala.collection.mutable
+import KeyScanner.NotAnIndex
 
-/* Builds QueryStringData from keys with nested segments (`a.b`, `a[0]`, `a[]`).
- * Every key is walked segment by segment straight into one mutable tree, which is converted to QueryStringData at
- * the end. Merging rules:
+/* Builds a QueryNode tree from keys with nested segments (`a.b`, `a[0]`, `a[]`).
+ * Every key is walked segment by segment straight into one mutable tree. Merging rules:
  * - a named segment holds an object (followed by a name) or a sequence (followed by an index, or last in the key)
  * - every index of a sequence holds its simple values, then at most one nested object and one nested sequence
  * - an object and a sequence under the same name are an error
@@ -12,19 +12,24 @@ import scala.collection.mutable
  */
 private[querson] object QuersonParser {
 
-  private final class ObjNode {
-    val fields = mutable.HashMap.empty[String, ObjNode | SeqNode]
+  private final class ObjBuilder extends ObjNode {
+    val fields = mutable.HashMap.empty[String, ObjBuilder | SeqBuilder]
+    def get(name: String): QueryNode | Null = fields.getOrElse(name, null)
+    def contains(name: String): Boolean = fields.contains(name)
+    def names: Iterable[String] = fields.keys
   }
 
   private final class Slot(val index: Int) {
     val simples = mutable.ArrayBuffer.empty[String]
-    var obj: ObjNode | Null = null
-    var seq: SeqNode | Null = null
+    var obj: ObjBuilder | Null = null
+    var seq: SeqBuilder | Null = null
   }
 
-  private final class SeqNode {
+  private final class SeqBuilder extends SeqNode {
     // usually one or a few indices, so a linear scan beats a sorted map
     val slots = mutable.ArrayBuffer.empty[Slot]
+    private var items: Array[QueryNode] | Null = null
+
     def slot(index: Int): Slot = {
       var i = 0
       while i < slots.length do {
@@ -36,26 +41,47 @@ private[querson] object QuersonParser {
       slots += s
       s
     }
+
+    def length: Int = sealedItems.length
+    def apply(i: Int): QueryNode = sealedItems(i)
+    def valueAt(i: Int): String | Null = sealedItems(i) match
+      case v: ValueNode => v.value
+      case _            => null
+
+    // flattened by index on first read, after all keys are inserted
+    private def sealedItems: Array[QueryNode] = {
+      if items == null then {
+        if slots.length > 1 then slots.sortInPlaceBy(_.index)
+        val acc = mutable.ArrayBuffer.empty[QueryNode]
+        slots.foreach { slot =>
+          slot.simples.foreach(v => acc += ValueNode(v))
+          if slot.obj != null then acc += slot.obj.nn
+          if slot.seq != null then acc += slot.seq.nn
+        }
+        items = acc.toArray
+      }
+      items.nn
+    }
   }
 
-  def parse(qsMap: QueryStringMap): QueryStringData.Obj = {
-    val root = ObjNode()
-    qsMap.foreach { (key, values) => insert(root, key, values) }
-    toData(root)
+  def parse(queryStringMap: Map[String, Seq[String]]): ObjNode = {
+    val root = ObjBuilder()
+    queryStringMap.foreach { (key, values) => insert(root, key, values) }
+    root
   }
 
-  private def insert(root: ObjNode, key: String, values: Seq[String]): Unit = {
+  private def insert(root: ObjBuilder, key: String, values: Seq[String]): Unit = {
     val scanner = KeyScanner(key)
     val first = scanner.next()
-    if indexOf(first) != NotAnIndex then throw QuersonException(s"Key '$key' can not start with an index")
-    var obj: ObjNode = root
+    if KeyScanner.index(first) != NotAnIndex then throw QuersonException(s"Key '$key' can not start with an index")
+    var obj: ObjBuilder = root
     var name: String = first
-    var seq: SeqNode | Null = null
+    var seq: SeqBuilder | Null = null
     var index = 0
-    // invariant: exactly one of (obj, name) or (seq, index) is the current position
+    // invariant: the current position is either (obj, name) or, when seq is set, (seq, index)
     while scanner.hasNext do {
       val segment = scanner.next()
-      val segIndex = indexOf(segment)
+      val segIndex = KeyScanner.index(segment)
       if seq == null then {
         if segIndex != NotAnIndex then {
           seq = seqField(key, obj, name)
@@ -67,11 +93,11 @@ private[querson] object QuersonParser {
       } else {
         val slot = seq.nn.slot(index)
         if segIndex != NotAnIndex then {
-          if slot.seq == null then slot.seq = SeqNode()
+          if slot.seq == null then slot.seq = SeqBuilder()
           seq = slot.seq
           index = segIndex.toInt
         } else {
-          if slot.obj == null then slot.obj = ObjNode()
+          if slot.obj == null then slot.obj = ObjBuilder()
           obj = slot.obj.nn
           name = segment
           seq = null
@@ -82,49 +108,13 @@ private[querson] object QuersonParser {
     leafSlot.simples ++= values
   }
 
-  private val NotAnIndex = Long.MinValue
+  private def objField(key: String, obj: ObjBuilder, name: String): ObjBuilder =
+    obj.fields.getOrElseUpdate(name, ObjBuilder()) match
+      case o: ObjBuilder => o
+      case _: SeqBuilder => throw QuersonException(s"Unmergeable objects in key '$key': sequence and object")
 
-  /** Index of a segment as `toIntOption` reads it, with a blank segment (`a[]`) meaning 0, or `NotAnIndex` for a name.
-    * Checks the first character first, so names don't pay for a failed int parse.
-    */
-  private def indexOf(segment: String): Long =
-    if segment.isEmpty then 0
-    else {
-      val c = segment.charAt(0)
-      if (c >= '0' && c <= '9') || c == '+' || c == '-' then segment.toIntOption.fold(NotAnIndex)(_.toLong)
-      else NotAnIndex
-    }
-
-  private def objField(key: String, obj: ObjNode, name: String): ObjNode =
-    obj.fields.getOrElseUpdate(name, ObjNode()) match
-      case o: ObjNode => o
-      case _: SeqNode => throw QuersonException(s"Unmergeable objects in key '$key': sequence and object")
-
-  private def seqField(key: String, obj: ObjNode, name: String): SeqNode =
-    obj.fields.getOrElseUpdate(name, SeqNode()) match
-      case s: SeqNode => s
-      case _: ObjNode => throw QuersonException(s"Unmergeable objects in key '$key': object and sequence")
-
-  private def toData(obj: ObjNode): QueryStringData.Obj = {
-    val fields = Map.newBuilder[String, QueryStringData]
-    obj.fields.foreach { (name, node) =>
-      fields += name -> (node match
-        case o: ObjNode => toData(o)
-        case s: SeqNode => toData(s)
-      )
-    }
-    QueryStringData.Obj(fields.result())
-  }
-
-  private def toData(seq: SeqNode): QueryStringData.Sequence = {
-    // TODO doesnt work for List[List[T]]
-    val slots = if seq.slots.length > 1 then seq.slots.sortInPlaceBy(_.index) else seq.slots
-    val values = Vector.newBuilder[QueryStringData]
-    slots.foreach { slot =>
-      slot.simples.foreach(v => values += QueryStringData.Simple(v))
-      if slot.obj != null then values += toData(slot.obj.nn)
-      if slot.seq != null then values += toData(slot.seq.nn)
-    }
-    QueryStringData.Sequence(values.result())
-  }
+  private def seqField(key: String, obj: ObjBuilder, name: String): SeqBuilder =
+    obj.fields.getOrElseUpdate(name, SeqBuilder()) match
+      case s: SeqBuilder => s
+      case _: ObjBuilder => throw QuersonException(s"Unmergeable objects in key '$key': object and sequence")
 }

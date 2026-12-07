@@ -12,18 +12,21 @@ class QueryStringParseSuite extends munit.FunSuite {
   val period = Period.ofDays(1).plusMonths(4)
   val duration = Duration.ofHours(5).plusSeconds(2)
 
+  /** The parsed tree as plain values: a simple value as String, a sequence as Seq, an object as Map */
+  private def tree(input: Map[String, Seq[String]]): Any = {
+    def show(node: QueryNode): Any = node match
+      case v: ValueNode => v.value
+      case s: SeqNode   => (0 until s.length).map(i => show(s(i)))
+      case o: ObjNode   => o.names.map(n => n -> show(o.get(n).nn)).toMap
+    show(QueryNode.root(input))
+  }
+
   test("flat keys preserve repeated and empty values in the query tree") {
     val input = Map("a" -> Seq("1", "2"), "é" -> Seq.empty[String], "b" -> Seq(""))
-    val expected = QueryStringData.Obj(Map(
-      "a" -> QueryStringData.Sequence(Seq(QueryStringData.Simple("1"), QueryStringData.Simple("2"))),
-      "é" -> QueryStringData.Sequence(Seq.empty),
-      "b" -> QueryStringData.Sequence(Seq(QueryStringData.Simple("")))
-    ))
-    assertEquals(parseQSMap(input), expected)
+    assertEquals(tree(input), Map("a" -> Seq("1", "2"), "é" -> Seq(), "b" -> Seq("")))
   }
 
   test("nested keys merge into one query tree") {
-    import QueryStringData.*
     val input = Map(
       "a[2]" -> Seq("a2"),
       "a[0].x" -> Seq("x0"),
@@ -34,32 +37,27 @@ class QueryStringParseSuite extends munit.FunSuite {
       "b[k][]" -> Seq("zero"),
       "c" -> Seq.empty[String]
     )
-    val expected = Obj(Map(
-      "a" -> Sequence(Seq(
-        Simple("a0"),
-        Obj(Map("x" -> Sequence(Seq(Simple("x0"))), "y" -> Sequence(Seq(Simple("y0"))))),
-        Sequence(Seq(Simple("n0"))),
-        Simple("a2")
-      )),
-      "b" -> Obj(Map("k" -> Sequence(Seq(Simple("minus"), Simple("zero"))))),
-      "c" -> Sequence(Seq.empty)
-    ))
-    assertEquals(parseQSMap(input), expected)
+    val expected = Map(
+      "a" -> Seq("a0", Map("x" -> Seq("x0"), "y" -> Seq("y0")), Seq("n0"), "a2"),
+      "b" -> Map("k" -> Seq("minus", "zero")),
+      "c" -> Seq()
+    )
+    assertEquals(tree(input), expected)
   }
 
-  test("parseQSMap should reject keys that mix objects and sequences, or start with an index") {
+  test("parsing should reject keys that mix objects and sequences, or start with an index") {
     Seq(
       Map("p" -> Seq("1"), "p.number" -> Seq("3")),
       Map("p[0]" -> Seq("1"), "p.number" -> Seq("3")),
       Map("0" -> Seq("1"), "a.b" -> Seq("3")),
       Map("a b.c" -> Seq("1"))
     ).foreach { input =>
-      intercept[QuersonException](parseQSMap(input))
+      intercept[QuersonException](QueryNode.root(input))
     }
   }
 
   test("parseQueryStringMap should parse simple key/values") {
-    Seq[(QueryStringMap, QuerySimple)](
+    Seq[(Map[String, Seq[String]], QuerySimple)](
       (
         Map(
           "str" -> Seq("text", "this_is_ignored"),
@@ -81,7 +79,7 @@ class QueryStringParseSuite extends munit.FunSuite {
   }
 
   test("parseQueryStringMap should parse singleton-cases enum") {
-    Seq[(QueryStringMap, QueryEnum)](
+    Seq[(Map[String, Seq[String]], QueryEnum)](
       (Map("color" -> Seq("Red")), QueryEnum(Color.Red))
     ).foreach { case (qsMap, expected) =>
       val res = qsMap.parseQueryStringMap[QueryEnum]
@@ -90,7 +88,7 @@ class QueryStringParseSuite extends munit.FunSuite {
   }
 
   test("parseQueryStringMap should parse sequence") {
-    Seq[(QueryStringMap, QuerySeq)](
+    Seq[(Map[String, Seq[String]], QuerySeq)](
       (Map(), QuerySeq(Seq())),
       (Map("a" -> Seq()), QuerySeq(Seq())),
       (Map("a" -> Seq("")), QuerySeq(Seq(""))),
@@ -113,13 +111,12 @@ class QueryStringParseSuite extends munit.FunSuite {
   }
 
   test("parseQueryStringMap should parse sequence of sequences") {
-    Seq[(QueryStringMap, QuerySeqSeq)](
+    Seq[(Map[String, Seq[String]], QuerySeqSeq)](
       (Map(), QuerySeqSeq(Seq())),
       (Map("a" -> Seq()), QuerySeqSeq(Seq())),
       (Map("a[][]" -> Seq("")), QuerySeqSeq(Seq(Seq("")))),
-      (Map("a[][0]" -> Seq("a1")), QuerySeqSeq(Seq(Seq("a1"))))
-      // TODO fix
-      /*(
+      (Map("a[][0]" -> Seq("a1")), QuerySeqSeq(Seq(Seq("a1")))),
+      (
         Map(
           "a[1][3]" -> Seq("a13"),
           "a[2][3]" -> Seq("a23"),
@@ -134,8 +131,7 @@ class QueryStringParseSuite extends munit.FunSuite {
             List("a23")
           )
         ) // sorted nicely
-
-      ) */
+      )
     ).foreach { case (qsMap, expected) =>
       val res = qsMap.parseQueryStringMap[QuerySeqSeq]
       assertEquals(res, expected)
@@ -143,7 +139,7 @@ class QueryStringParseSuite extends munit.FunSuite {
   }
 
   test("parseQueryStringMap should parse nested fields") {
-    Seq[(QueryStringMap, QueryNested)](
+    Seq[(Map[String, Seq[String]], QueryNested)](
       (
         Map(
           "search" -> Seq("text", "this_is_ignored"),
@@ -167,7 +163,7 @@ class QueryStringParseSuite extends munit.FunSuite {
   }
 
   test("parseQueryStringMap should parse falling back to defaults") {
-    Seq[(QueryStringMap, QueryDefaults)](
+    Seq[(Map[String, Seq[String]], QueryDefaults)](
       (
         Map(),
         QueryDefaults("default", None, Seq())
@@ -181,7 +177,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       assertEquals(res, expected)
     }
 
-    Seq[(QueryStringMap, QueryNestedDefaults)](
+    Seq[(Map[String, Seq[String]], QueryNestedDefaults)](
       (
         Map(),
         QueryNestedDefaults("default", Page(0, 10))
@@ -285,6 +281,11 @@ class QueryStringParseSuite extends munit.FunSuite {
     }
   }
 
+  test("derivation rejects sum types with non-singleton cases") {
+    val errors = compileErrors("enum Shape derives QueryStringRW { case Circle(r: Int) }")
+    assert(errors.contains("only for an enum of singletons"), errors)
+  }
+
   test("parse data derived from another package") {
     import other_package_givens.given
     val res = Map().parseQueryStringMap[other_package.PageReq]
@@ -307,7 +308,7 @@ class QueryStringParseSuite extends munit.FunSuite {
     val invalid = intercept[ParsingException] {
       Map("opt" -> Seq("not_an_int")).parseQueryStringMap[(opt: Option[Int])]
     }
-    assertEquals(invalid.errors, Seq(ParseError(".opt[0]", "invalid Int", Some("not_an_int"))))
+    assertEquals(invalid.errors, Seq(ParseError("opt[0]", "invalid Int", Some("not_an_int"))))
   }
 
   test("parse and write Option wrapping a named tuple") {
@@ -329,7 +330,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       Map("person.name" -> Seq("Ada"), "person.age" -> Seq("not_an_int"))
         .parseQueryStringMap[(person: Option[Named])]
     }
-    assertEquals(noBracketsInvalid.errors, Seq(ParseError(".person.age", "invalid Int", Some("not_an_int"))))
+    assertEquals(noBracketsInvalid.errors, Seq(ParseError("person.age", "invalid Int", Some("not_an_int"))))
 
     val absent = Map.empty[String, Seq[String]].parseQueryStringMap[(person: Option[Named])]
     assertEquals(absent, (person = None))
@@ -341,7 +342,7 @@ class QueryStringParseSuite extends munit.FunSuite {
       Map("person[0].name" -> Seq("Ada"), "person[0].age" -> Seq("not_an_int"))
         .parseQueryStringMap[(person: Option[Named])]
     }
-    assertEquals(invalid.errors, Seq(ParseError(".person[0].age", "invalid Int", Some("not_an_int"))))
+    assertEquals(invalid.errors, Seq(ParseError("person[0].age", "invalid Int", Some("not_an_int"))))
 
     val nested: (person: Option[Option[Named]]) = (person = Some(Some((name = "Ada", age = 37))))
     assertEquals(

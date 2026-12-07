@@ -38,6 +38,19 @@ private[querson] object KeyScanner {
 
   def isNameChar(c: Char): Boolean = c != '[' && c != ']' && c != '.' && !c.isWhitespace
 
+  val NotAnIndex = Long.MinValue
+
+  /** Index of a segment as `toIntOption` reads it, with a blank segment (`a[]`) meaning 0, or `NotAnIndex` for a name.
+    * Checks the first character first, so names don't pay for a failed int parse.
+    */
+  def index(segment: String): Long =
+    if segment.isEmpty then 0
+    else {
+      val c = segment.charAt(0)
+      if (c >= '0' && c <= '9') || c == '+' || c == '-' then segment.toIntOption.fold(NotAnIndex)(_.toLong)
+      else NotAnIndex
+    }
+
   /** All segments of a key at once */
   def segments(key: String): Seq[String] = {
     val scanner = KeyScanner(key)
