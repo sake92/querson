@@ -1,10 +1,10 @@
 # Querson
 
-Typed query-string parsing and writing for Scala 3.
+Typed query-string parsing and writing for Scala 3, cross-built for the JVM, Scala.js and Scala Native.
 
-Querson is small, dependency-light, and cross-built for JVM, Scala Native, and Scala.js. It parses raw query parameters into
-case classes, named tuples, enums, options, sequences, nested objects, and unions, and can serialize them back to a URL-encoded
-query string.
+Querson reads query params into case classes and named tuples, with nested objects, sequences, maps, options, enums,
+sum types and unions, and writes them back to a URL-encoded query string. It is used by
+[Sharaf](https://github.com/sake92/sharaf), which it was extracted from.
 
 ```scala
 //> using scala 3.9.0
@@ -12,85 +12,66 @@ query string.
 
 import ba.sake.querson.*
 
-case class SearchParams(
-    q: String,
-    page: Int = 1,
-    tags: Seq[String] = Seq.empty
-) derives QueryStringRW
+case class SearchParams(q: String, page: Int = 1, tags: Seq[String] = Seq.empty) derives QueryStringRW
 
-val params = Map(
-  "q" -> Seq("scala"),
-  "page" -> Seq("2"),
-  "tags" -> Seq("web", "native")
-).parseQueryString[SearchParams]()
+val params = "q=scala&tags=web&tags=native".parseQueryString[SearchParams]()
+// SearchParams("scala", 1, Seq("web", "native"))
 
-// SearchParams("scala", 2, Seq("web", "native"))
-
-val query = params.toQueryString(Config.default.withSeqNoBrackets)
+params.copy(page = 2).toQueryString(Config.default.withSeqNoBrackets)
 // q=scala&page=2&tags=web&tags=native
 ```
 
-Querson is used by [Sharaf](https://github.com/sake92/sharaf) and is extracted from its query-parameter implementation.
-
-## Deriving `QueryStringRW`
-
-Add `derives QueryStringRW` to a case class or enum:
-
-```scala
-import ba.sake.querson.*
-
-case class PageParams(page: Int, size: Int = 20) derives QueryStringRW
-
-enum Status derives QueryStringRW:
-  case Pending
-  case Done
-
-case class SearchParams(q: String, status: Option[Status]) derives QueryStringRW
-```
-
-Case-class constructor defaults are supported.
+With sbt, `"ba.sake" %%% "querson" % "<version>"`; with Mill, `mvn"ba.sake::querson::<version>"`.
 
 ## Parsing
 
-Parsing starts with a decoded `Map[String, Seq[String]]`, where each key maps to one or more raw values:
+A raw, URL-encoded query string (without the leading `?`) parses directly, or to a decoded map first:
 
 ```scala
-import ba.sake.querson.*
+val params = "q=scala+web&page=2".parseQueryString[SearchParams]()
+// SearchParams("scala web", 2)
 
-val raw = Map(
-  "q" -> Seq("scala"),
-  "page" -> Seq("2")
-)
-
-val params = raw.parseQueryString[(q: String, page: Int)]()
+val values = "q=scala+web&tags=a&tags=%C4%87".parseQueryStringMap()
+// Map("q" -> Seq("scala web"), "tags" -> Seq("a", "ć"))
 ```
 
-The same extension method works with derived case classes:
+An already decoded `Map[String, Seq[String]]`, where each key maps to one or more values, parses the same way:
 
 ```scala
-case class SearchParams(q: String, page: Int) derives QueryStringRW
-
-val params = raw.parseQueryString[SearchParams]()
+val params = Map("q" -> Seq("scala"), "page" -> Seq("2")).parseQueryString[SearchParams]()
 ```
+
+Named tuples need no `derives`, and are written back the same way:
+
+```scala
+val params = "q=scala&page=2".parseQueryString[(q: String, page: Int)]()
+
+params.toQueryString()
+// q=scala&page=2
+```
+
+Pairs are split on `&`, then on the first `=`, and only then decoded: `+` is a space and `%XX` a UTF-8 byte, with
+malformed UTF-8 replaced by `�`. Decoding follows the WHATWG URL standard (browsers' `URLSearchParams`), and is tested
+against it, except that malformed escapes are rejected instead of kept as text. Malformed escapes (`%`, `%4`, `%ZZ`)
+and more than 1000 pairs throw `InvalidQueryStringException`; pass `maxParams = n` to either method to accept more.
 
 A missing field uses its constructor default, else `None` for `Option` and an empty collection for `Seq`, `List`,
-`Vector` and `Set`. An empty value (`page=`, `tags[]=`), as an empty form input sends, is read the same way when there
-is a default: `"page=".parseQueryString[(page: Option[Int])]()` is `(page = None)`. Without a default it is read as it
-is: an empty `String`, or an error for `Int`.
+`Vector`, `Set` and `Map`. An empty value (`page=`, `tags[]=`), as an empty form input sends, is read the same way when
+there is a default: `"page=".parseQueryString[(page: Option[Int])]()` is `(page = None)`. Without a default it is read
+as it is: an empty `String`, or an error for `Int`.
 
 A single value, like `page: Int` or `opt: Option[Int]`, must not be repeated: `page=1&page=2` is the error
 `page: expected one value, got 2 values`. Keys that no field reads are ignored, or kept with [`@other`](#other-params).
 
-Missing required fields and invalid primitive values throw `ParsingException`, which contains the collected
-`ParseError` values:
+## Errors
+
+Missing required fields and invalid values throw `ParsingException`, which contains the collected `ParseError`s:
 
 ```scala
-try
-  raw.parseQueryString[SearchParams]()
+try "page=two".parseQueryString[SearchParams]()
 catch
   case ex: ParsingException =>
-    ex.errors.foreach: error =>
-      println(error.text)
+    ex.errors.foreach(error => println(error.text))
 // q: missing
 // page: expected Int, got "two"
 ```
@@ -104,42 +85,118 @@ quoted, and cut to 100 characters. Enums list their cases, and suggest a close o
 Invalid keys, keys nested more than 32 levels deep, and keys that mix objects and sequences (`p=1&p.number=2`) throw
 `QuersonException`.
 
-### From a raw query string
-
-A raw, URL-encoded query string (without the leading `?`) parses the same way:
-
-```scala
-val params = "q=scala+web&page=2".parseQueryString[SearchParams]()
-// SearchParams("scala web", 2)
-
-val values = "q=scala+web&tags=a&tags=%C4%87".parseQueryStringMap()
-// Map("q" -> Seq("scala web"), "tags" -> Seq("a", "ć"))
-```
-
-Pairs are split on `&`, then on the first `=`, and only then decoded: `+` is a space and `%XX` a UTF-8 byte, with
-malformed UTF-8 replaced by `�`. Decoding follows the WHATWG URL standard (browsers' `URLSearchParams`), and is tested
-against it, except that malformed escapes are rejected instead of kept as text. Malformed escapes (`%`, `%4`, `%ZZ`) and more than 1000 pairs throw
-`InvalidQueryStringException`; pass `maxParams = n` to either method to accept more.
-
 ## Writing
 
-Use `toQueryString` to produce a URL-encoded query string:
+`toQueryString` writes a URL-encoded query string, and `toQueryStringMap` the raw, unencoded keys and values. Keys
+follow field declaration order:
 
 ```scala
-val query = SearchParams("Scala web", 2).toQueryString()
+SearchParams("Scala web", 2).toQueryString()
 // q=Scala+web&page=2
+
+SearchParams("Scala web", 2).toQueryStringMap()
+// Map("q" -> Seq("Scala web"), "page" -> Seq("2"))
 ```
 
 Keys and values are encoded like the WHATWG URL standard (browsers' `URLSearchParams`): as UTF-8, with ASCII letters,
 digits and `*-._` kept, a space written as `+`, and everything else as `%XX`. The output is the same on every
 platform; a lone surrogate, which has no UTF-8 form, is written as `�`. `parseQueryString` reads it back unchanged.
 
-Use `toQueryStringMap` when you want raw, unencoded keys and values. Keys follow field declaration order:
+A `Config` chooses how sequences and nested objects are written. The default is `Config.default`: brackets for
+sequences and dots for objects. Change it with `withSeqBrackets`, `withSeqNoBrackets`, `withSeqEmptyBrackets`,
+`withObjBrackets` and `withObjDots`, or construct one:
 
 ```scala
-val values = SearchParams("Scala web", 2).toQueryStringMap()
-// Map("q" -> Seq("Scala web"), "page" -> Seq("2"))
+val config = Config(seqWriteMode = SeqWriteMode.NoBrackets, objWriteMode = ObjWriteMode.Brackets)
 ```
+
+| Mode | Example |
+| --- | --- |
+| `SeqWriteMode.Brackets` | `tags[0]=scala&tags[1]=web` |
+| `SeqWriteMode.NoBrackets` | `tags=scala&tags=web` |
+| `SeqWriteMode.EmptyBrackets` | `tags[]=scala&tags[]=web` |
+| `ObjWriteMode.Dots` | `p.number=3&p.size=50` |
+| `ObjWriteMode.Brackets` | `p[number]=3&p[size]=50` |
+
+All of these styles are read, whatever the `Config`.
+
+## Supported types
+
+Querson reads and writes:
+
+- `String`, `Boolean`, `Int`, `Long`, `Short`, `Byte`, `Double`, `Float`
+- `BigInt`, `BigDecimal` (at most 1000 characters)
+- `UUID`, `URI`
+- `Instant`, `OffsetDateTime`, `ZoneOffset`, `LocalDate`, `LocalDateTime`, `LocalTime`
+- `Year`, `YearMonth`, `Month`, `DayOfWeek` (`Month` and `DayOfWeek` by name, like `JANUARY` and `MONDAY`)
+- `Duration`, `Period`
+- `Option[T]`, `Seq[T]`, `List[T]`, `Vector[T]`, `Set[T]`, `Map[String, V]`
+- enums of singleton cases, by case name (`color=Red`), and singleton literal types
+- case classes and named tuples, [sum types](#sum-types) (enums and sealed traits with fields), and
+  [unions](#union-types)
+
+## Custom types
+
+Add a type by mapping an existing instance. `bimap(read)(write)` reports an exception thrown by `read` as a
+`ParseError` at the value's key; `emap` lets `read` return `Left(message)` instead:
+
+```scala
+case class Email(value: String)
+
+given QueryStringRW[Email] =
+  QueryStringRW[String].emap { text =>
+    Either.cond(text.contains("@"), Email(text), "must contain @")
+  }(_.value)
+// email: must contain @, got "amira"
+
+given QueryStringRW[java.util.Currency] =
+  QueryStringRW[String].bimap(java.util.Currency.getInstance)(_.getCurrencyCode)
+```
+
+A mapped instance has no default value; add one with `.withDefault(value)`.
+
+Type errors name the type an instance was mapped from ("expected Int"). Name your own type, and show an example of the
+expected form, with `withName` and `withExample`:
+
+```scala
+case class UserId(value: Int)
+
+given QueryStringRW[UserId] =
+  QueryStringRW[Int].bimap(UserId(_))(_.value).withName("UserId").withExample("42")
+// id: expected UserId like '42', got "abc"
+```
+
+Dates, times, durations, periods and UUIDs show an example of their format by default.
+
+## Sequences
+
+Repeated keys and bracketed keys are supported:
+
+```scala
+case class Filters(tags: Seq[String]) derives QueryStringRW
+
+Map("tags" -> Seq("scala", "web")).parseQueryString[Filters]()
+Map("tags[]" -> Seq("scala", "web")).parseQueryString[Filters]()
+Map("tags[0]" -> Seq("scala"), "tags[1]" -> Seq("web")).parseQueryString[Filters]()
+```
+
+### Delimited sequences
+
+`@delimited` reads and writes a `Seq`, `List`, `Vector` or `Set` field as one value, its items joined with a separator:
+
+```scala
+case class TagSearch(@delimited(",") tags: Seq[String], q: String = "") derives QueryStringRW
+
+"tags=scala,web&q=hello, world".parseQueryString[TagSearch]()
+// TagSearch(Seq("scala", "web"), "hello, world")
+
+TagSearch(Seq("scala", "web")).toQueryString()
+// tags=scala%2Cweb&q=
+```
+
+Only annotated fields are split. Repeated keys are read too (`tags=a,b&tags=c`), and empty items are skipped
+(`tags=a,,b,`). Errors are reported at the item's index after splitting, like `tags[2]`. Writing an item that is empty
+or contains the separator throws `QuersonException`, since it couldn't be read back.
 
 ## Nested objects
 
@@ -162,12 +219,29 @@ Map(
 ).parseQueryString[SearchParams]()
 ```
 
-Writing defaults to dots for nested objects and brackets for sequences:
+They are written with dots by default:
 
 ```scala
 SearchParams("scala", Page(3, 50)).toQueryString()
 // q=scala&p.number=3&p.size=50
 ```
+
+## Maps
+
+A `Map[String, V]` reads an object with any keys, with dot or bracket notation, and is written like a nested object:
+
+```scala
+case class Search(filter: Map[String, String], counts: Map[String, Int]) derives QueryStringRW
+
+"filter.status=open&filter[owner]=me&counts[red]=2".parseQueryString[Search]()
+// Search(Map("status" -> "open", "owner" -> "me"), Map("red" -> 2))
+```
+
+Values can be of any type, including objects and sequences; their errors are reported at the key, like
+`counts.red: expected Int, got "x"`. A missing or empty `Map` is empty.
+
+A key must read back as the same name, so writing a key that is empty, a number (it would read as a sequence index), or
+contains `.`, `[`, `]` or whitespace throws `QuersonException`.
 
 ## Flattening
 
@@ -213,91 +287,6 @@ index (`f.a`, `s[0].x`), and are written back in the configured style. To be str
 Only one `@other` field is allowed per class, and not in a `@flatten` class. Writing a key that a field reads, or that
 can't be read back (like `a b`), throws `QuersonException`.
 
-## Sequences
-
-Repeated keys and bracketed keys are supported:
-
-```scala
-case class Filters(tags: Seq[String]) derives QueryStringRW
-
-Map("tags" -> Seq("scala", "web")).parseQueryString[Filters]()
-Map("tags[]" -> Seq("scala", "web")).parseQueryString[Filters]()
-Map("tags[0]" -> Seq("scala"), "tags[1]" -> Seq("web")).parseQueryString[Filters]()
-```
-
-Choose the sequence and object key style with `Config`:
-
-```scala
-val config = Config(
-  seqWriteMode = SeqWriteMode.NoBrackets,
-  objWriteMode = ObjWriteMode.Dots
-)
-```
-
-Available sequence modes:
-
-| Mode | Example |
-| --- | --- |
-| `SeqWriteMode.Brackets` | `tags[0]=scala&tags[1]=web` |
-| `SeqWriteMode.NoBrackets` | `tags=scala&tags=web` |
-| `SeqWriteMode.EmptyBrackets` | `tags[]=scala&tags[]=web` |
-
-Available object modes:
-
-| Mode | Example |
-| --- | --- |
-| `ObjWriteMode.Brackets` | `p[number]=3&p[size]=50` |
-| `ObjWriteMode.Dots` | `p.number=3&p.size=50` |
-
-### Delimited sequences
-
-`@delimited` reads and writes a `Seq`, `List`, `Vector` or `Set` field as one value, its items joined with a separator:
-
-```scala
-case class TagSearch(@delimited(",") tags: Seq[String], q: String = "") derives QueryStringRW
-
-"tags=scala,web&q=hello, world".parseQueryString[TagSearch]()
-// TagSearch(Seq("scala", "web"), "hello, world")
-
-TagSearch(Seq("scala", "web")).toQueryString()
-// tags=scala%2Cweb&q=
-```
-
-Only annotated fields are split. Repeated keys are read too (`tags=a,b&tags=c`), and empty items are skipped
-(`tags=a,,b,`). Errors are reported at the item's index after splitting, like `tags[2]`. Writing an item that is empty
-or contains the separator throws `QuersonException`, since it couldn't be read back.
-
-## Maps
-
-A `Map[String, V]` reads an object with any keys, with dot or bracket notation, and is written like a nested object:
-
-```scala
-case class Search(filter: Map[String, String], counts: Map[String, Int]) derives QueryStringRW
-
-"filter.status=open&filter[owner]=me&counts[red]=2".parseQueryString[Search]()
-// Search(Map("status" -> "open", "owner" -> "me"), Map("red" -> 2))
-```
-
-Values can be of any type, including objects and sequences; their errors are reported at the key, like
-`counts.red: expected Int, got "x"`. A missing or empty `Map` is empty.
-
-A key must read back as the same name, so writing a key that is empty, a number (it would read as a sequence index), or
-contains `.`, `[`, `]` or whitespace throws `QuersonException`.
-
-## Named tuples
-
-Named tuples derive and use without a wrapper case class:
-
-```scala
-val params = Map(
-  "q" -> Seq("scala"),
-  "page" -> Seq("2")
-).parseQueryString[(q: String, page: Int)]()
-
-params.toQueryString()
-// q=scala&page=2
-```
-
 ## Sum types
 
 An enum or sealed trait whose cases have fields is read and written as an object, with the case name under the `@type`
@@ -334,7 +323,8 @@ enum of singleton cases only, like `enum Color { case Red, Blue }`, is still wri
 
 ## Union types
 
-Scalar unions and unions of named tuples can be parsed:
+Scalar unions and unions of named tuples can be parsed. Use a [sum type](#sum-types) when the query says which case it
+is, and a union when the case is told apart by which fields are present:
 
 ```scala
 val id = Map("id" -> Seq("123"))
@@ -349,61 +339,6 @@ val filter = Map("lastname" -> Seq("Hrnjica"))
 Union candidates are tried in declaration order. A case class or named tuple candidate is skipped when none of its
 fields are present but a later candidate's are; ambiguous inputs use the first candidate that parses.
 
-## Supported types
-
-Querson includes read/write instances for:
-
-- `String`
-- `Boolean`
-- `Int`
-- `Long`
-- `Double`, `Float`
-- `Short`, `Byte`
-- `BigInt`, `BigDecimal` (at most 1000 characters)
-- `UUID`
-- `URI`
-- `Instant`, `OffsetDateTime`, `ZoneOffset`
-- `LocalDate`, `LocalDateTime`, `LocalTime`
-- `Year`, `YearMonth`, `Month`, `DayOfWeek` (`Month` and `DayOfWeek` by name, like `JANUARY` and `MONDAY`)
-- `Duration`
-- `Period`
-- `Option[T]`
-- `Seq[T]`, `List[T]`, `Vector[T]`
-- `Set[T]`
-- `Map[String, V]`
-- Scala enums and sealed traits (see [sum types](#sum-types)), and singleton literal types
-
-Add custom types by mapping an existing instance. `bimap(read)(write)` reports an exception thrown by `read` as a
-`ParseError` at the value's key; `emap` lets `read` return `Left(message)` instead:
-
-```scala
-case class Email(value: String)
-
-given QueryStringRW[Email] =
-  QueryStringRW[String].emap { text =>
-    Either.cond(text.contains("@"), Email(text), "must contain @")
-  }(_.value)
-// email: must contain @, got "amira"
-
-given QueryStringRW[java.util.Currency] =
-  QueryStringRW[String].bimap(java.util.Currency.getInstance)(_.getCurrencyCode)
-```
-
-A mapped instance has no default value; add one with `.withDefault(value)`.
-
-Type errors name the type an instance was mapped from ("expected Int"). Name your own type, and show an example of the
-expected form, with `withName` and `withExample`:
-
-```scala
-case class UserId(value: Int)
-
-given QueryStringRW[UserId] =
-  QueryStringRW[Int].bimap(UserId(_))(_.value).withName("UserId").withExample("42")
-// id: expected UserId like '42', got "abc"
-```
-
-Dates, times, durations, periods and UUIDs show an example of their format by default.
-
 ## Benchmarks
 
-JMH-style benchmarks run on JVM and Scala Native. See [benchmarks/README.md](benchmarks/README.md).
+JMH-style benchmarks run on the JVM, Scala.js and Scala Native. See [benchmarks/README.md](benchmarks/README.md).
