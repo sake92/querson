@@ -227,6 +227,24 @@ Available object modes:
 | `ObjWriteMode.Brackets` | `p[number]=3&p[size]=50` |
 | `ObjWriteMode.Dots` | `p.number=3&p.size=50` |
 
+### Delimited sequences
+
+`@delimited` reads and writes a `Seq`, `List`, `Vector` or `Set` field as one value, its items joined with a separator:
+
+```scala
+case class TagSearch(@delimited(",") tags: Seq[String], q: String = "") derives QueryStringRW
+
+"tags=scala,web&q=hello, world".parseQueryString[TagSearch]()
+// TagSearch(Seq("scala", "web"), "hello, world")
+
+TagSearch(Seq("scala", "web")).toQueryString()
+// tags=scala%2Cweb&q=
+```
+
+Only annotated fields are split. Repeated keys are read too (`tags=a,b&tags=c`), and empty items are skipped
+(`tags=a,,b,`). Errors are reported at the item's index after splitting, like `tags[2]`. Writing an item that is empty
+or contains the separator throws `QuersonException`, since it couldn't be read back.
+
 ## Maps
 
 A `Map[String, V]` reads an object with any keys, with dot or bracket notation, and is written like a nested object:

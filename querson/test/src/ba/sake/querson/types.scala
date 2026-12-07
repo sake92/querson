@@ -61,3 +61,10 @@ case class FlatRequired(q: String, @flatten range: Range) derives QueryStringRW
 case class FlatInObject(search: FlatSearch) derives QueryStringRW
 case class Order(sort: String = "id", desc: Boolean = false) derives QueryStringRW
 case class FlatTwo(q: String, @flatten paging: Paging, @flatten order: Order) derives QueryStringRW
+case class Tagged(
+    @delimited(",") tags: Seq[String],
+    @delimited(separator = "|") ids: Set[Int] = Set.empty,
+    @delimited(", ") names: List[String] = Nil,
+    q: String = ""
+) derives QueryStringRW
+case class TaggedInObject(filter: Tagged) derives QueryStringRW

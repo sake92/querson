@@ -88,6 +88,11 @@ enum ObjWriteMode:
   */
 final class flatten extends scala.annotation.StaticAnnotation
 
+/** Reads and writes a `Seq`, `List`, `Vector` or `Set` field as one value, its items joined with `separator`:
+  * `@delimited(",") tags: Seq[String]` reads `tags=a,b,c`. Repeated keys are read too, and empty items are skipped.
+  */
+final class delimited(separator: String) extends scala.annotation.StaticAnnotation
+
 /* exceptions */
 sealed class QuersonException(msg: String) extends Exception(msg)
 

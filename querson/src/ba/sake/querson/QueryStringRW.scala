@@ -276,6 +276,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           instances[p.MirroredElemTypes],
           defaultValues[T],
           flattenedFields[T],
+          delimiters[T],
           args => p.fromProduct(Tuple.fromArray(args))
         )
       case s: Mirror.SumOf[T] =>
@@ -410,6 +411,37 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     '{ Array(${ Varargs(flags) }*) }
   }
 
+  /** The separator of each `@delimited` field, or null. Checks at compile time that it is a non-empty constant, on a
+    * `Seq`, `List`, `Vector` or `Set` field that is not `@flatten`ed.
+    */
+  private inline def delimiters[T]: Array[String | Null] = ${ delimitersExpr[T] }
+
+  private def delimitersExpr[T: Type](using Quotes): Expr[Array[String | Null]] = {
+    import quotes.reflect.*
+    val tpe = TypeRepr.of[T].dealias
+    val cls = tpe.typeSymbol
+    val separators = cls.primaryConstructor.paramSymss.flatten.filter(_.isTerm).map { param =>
+      val location = s"${cls.name}.${param.name}"
+      param.getAnnotation(TypeRepr.of[delimited].typeSymbol) match
+        case None => '{ null }
+        case Some(annotation) =>
+          val separator = annotation match
+            case Apply(_, List(Literal(StringConstant(sep))))              => sep
+            case Apply(_, List(NamedArg(_, Literal(StringConstant(sep))))) => sep
+            case _ => report.errorAndAbort(s"@delimited needs a constant separator: $location")
+          if separator.isEmpty then report.errorAndAbort(s"@delimited needs a non-empty separator: $location")
+          if param.hasAnnotation(TypeRepr.of[flatten].typeSymbol) then
+            report.errorAndAbort(s"Cannot combine @flatten and @delimited on $location")
+          val field = cls.caseFields.find(_.name == param.name).getOrElse(param)
+          val fieldTpe = tpe.memberType(field).widenTermRefByName.dealias
+          val isCollection = Seq(TypeRepr.of[Seq[?]], TypeRepr.of[List[?]], TypeRepr.of[Vector[?]], TypeRepr.of[Set[?]])
+            .exists(fieldTpe <:< _)
+          if !isCollection then report.errorAndAbort(s"@delimited requires a Seq, List, Vector or Set: $location")
+          Expr(separator)
+    }
+    '{ Array[String | Null](${ Varargs(separators) }*) }
+  }
+
   /** Reports a node that is not what `expected` reads: "expected Page, got "5"", "expected Int, got an object" */
   private[querson] def wrongShape(path: String, expected: String, example: String | Null, node: QueryNode): Nothing = {
     val value: String | Null = node match
@@ -455,6 +487,7 @@ private[querson] trait LowPriorityQueryStringRWInstances {
       instances[DropNames[T]],
       Array.fill(fieldLabels.length)(None),
       Array.fill(fieldLabels.length)(false),
+      Array.fill[String | Null](fieldLabels.length)(null),
       args => Tuple.fromArray(args).asInstanceOf[T]
     )
   }
@@ -473,6 +506,7 @@ private[querson] final class ProductRW[T](
     instances: Array[QueryStringRW[Any]],
     defaults: Array[Option[() => Any]],
     flattened: Array[Boolean],
+    delimiters: Array[String | Null],
     construct: Array[Any] => T
 ) extends QueryStringRW[T] {
 
@@ -489,7 +523,13 @@ private[querson] final class ProductRW[T](
       while i < labels.length do {
         val label = labels(i)
         def keyPath = if path.isEmpty then label else s"$path.$label"
-        val field = if flattened(i) then null else obj.get(label)
+        val field =
+          if flattened(i) then null
+          else {
+            val values = obj.get(label)
+            val separator = delimiters(i)
+            if values == null || separator == null then values else DelimitedValues.split(values, separator)
+          }
         errors.collect {
           args(i) =
             if flattened(i) then
@@ -520,7 +560,9 @@ private[querson] final class ProductRW[T](
     var i = 0
     while i < labels.length do {
       val fieldKey = if flattened(i) then key else out.fieldKey(key, labels(i))
-      instances(i).write(fieldKey, product.productElement(i), out)
+      val separator = delimiters(i)
+      if separator == null then instances(i).write(fieldKey, product.productElement(i), out)
+      else DelimitedValues.write(fieldKey, product.productElement(i), instances(i), separator, out)
       i += 1
     }
   }
@@ -529,6 +571,53 @@ private[querson] final class ProductRW[T](
     case obj: ObjNode =>
       labels.indices.exists(i => if flattened(i) then instances(i).matches(obj) else obj.contains(labels(i)))
     case _ => false
+}
+
+/** A `@delimited` field: one value per key, its items joined with a separator, like `tags=a,b,c` */
+private[querson] object DelimitedValues {
+
+  /** All the values, each split on `separator`, without empty items: `tags=a,b&tags=c,` is `a`, `b`, `c` */
+  def split(node: QueryNode, separator: String): QueryNode = node match
+    case s: SeqNode =>
+      val items = Vector.newBuilder[String]
+      var simple = true
+      var i = 0
+      while simple && i < s.length do {
+        val value = s.valueAt(i)
+        if value == null then simple = false
+        else {
+          var start = 0
+          while start <= value.length do {
+            val end = value.indexOf(separator, start) match
+              case -1    => value.length
+              case found => found
+            if end > start then items += value.substring(start, end)
+            start = end + separator.length
+          }
+        }
+        i += 1
+      }
+      if simple then ValuesNode(items.result()) else node // objects are read, and reported, as they are
+    case other => other
+
+  def write(key: String, value: Any, rw: QueryStringRW[Any], separator: String, out: QueryStringWriter): Unit = {
+    val items = QueryStringWriter(Config.default.withSeqNoBrackets)
+    rw.write("", value, items)
+    val written = items.result()
+    if written.nonEmpty then {
+      val values = written.get("") match
+        case Some(values) if written.size == 1 => values
+        case _ => throw QuersonException(s"@delimited $key must hold simple values, but was written as $written")
+      values.foreach { item =>
+        if item.isEmpty || item.contains(separator) then
+          throw QuersonException(
+            s"@delimited $key item ${QueryStringRW.quoted(item)} can't be read back: " +
+              s"it must not be empty or contain the separator ${QueryStringRW.quoted(separator)}"
+          )
+      }
+      out.add(key, values.mkString(separator))
+    }
+  }
 }
 
 /** `left | right`: reads `right` when only it matches, else tries `left` first */
