@@ -1,8 +1,8 @@
 package ba.sake.querson
 
-class KeyParserSuite extends munit.FunSuite {
+class KeyScannerSuite extends munit.FunSuite {
 
-  test("KeyParser should parse key into subparts correctly") {
+  test("KeyScanner should parse key into subparts correctly") {
     assertEquals(parseKey("abc"), Seq("abc"))
 
     // sequences
@@ -27,7 +27,7 @@ class KeyParserSuite extends munit.FunSuite {
     assertEquals(parseKey("abc[def].ghi"), Seq("abc", "def", "ghi"))
   }
 
-  test("KeyParser should fail parse wrongly formatted key") {
+  test("KeyScanner should fail parse wrongly formatted key") {
 
     Seq("", "  ", "[", "]", ".", "abc[", "abc[0]ghi]", "abc[0.ghi]").foreach { wrongKey =>
       intercept[QuersonException] {
@@ -37,6 +37,6 @@ class KeyParserSuite extends munit.FunSuite {
   }
 
   private def parseKey(key: String): Seq[String] =
-    KeyParser(key).parse()
+    KeyScanner.segments(key)
 
 }

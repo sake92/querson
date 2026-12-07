@@ -5,50 +5,36 @@ import java.nio.charset.StandardCharsets
 
 val DefaultQuersonConfig = Config(SeqWriteMode.Brackets, ObjWriteMode.Dots)
 
-extension (queryStringMap: QueryStringMap) {
+extension (queryStringMap: Map[String, Seq[String]]) {
 
-  /** Parses `T` from a QueryStringMap map.
+  /** Parses `T` from decoded query params, where each key maps to its raw values.
     */
   def parseQueryStringMap[T](using rw: QueryStringRW[T]): T =
-    rw.parseFlat(queryStringMap).getOrElse {
-      val obj = parseQSMap(queryStringMap)
-      rw.parse("", obj)
-    }
+    rw.parse("", QueryNode.root(queryStringMap))
 }
 
 extension [T](value: T)(using rw: QueryStringRW[T]) {
 
-  /** Serializes `T` to QueryStringMap map. Note that values are **not** URL encoded.
+  /** Serializes `T` to query params, in field declaration order. Keys and values are **not** URL encoded.
     *
-    * @param rw
-    *   Typeclass that does the heavy lifting
     * @param config
     *   Configures how to serialize sequences and nested objects
-    * @return
-    *   QueryStringMap
     */
-  def toQueryStringMap(config: Config = DefaultQuersonConfig): QueryStringMap =
-    val qsData = rw.write("", value)
-    writeToQSMap("", qsData, config)
+  def toQueryStringMap(config: Config = DefaultQuersonConfig): Map[String, Seq[String]] =
+    val out = QueryStringWriter(config)
+    rw.write("", value, out)
+    out.result()
 
-    /** Serializes `T` to query string, with key/values URL encoded.
-      *
-      * @param rw
-      *   Typeclass that does the heavy lifting
-      * @param config
-      *   Configures how to serialize sequences and nested objects
-      * @return
-      *   Query parameters string
-      */
+  /** Serializes `T` to a query string, with keys and values URL encoded.
+    *
+    * @param config
+    *   Configures how to serialize sequences and nested objects
+    */
   def toQueryString(config: Config = DefaultQuersonConfig): String =
-    val qsMap = toQueryStringMap(config)
-    qsMap
-      .flatMap { case (k, values) =>
-        values.map { v =>
-          val encodedKey = URLEncoder.encode(k, StandardCharsets.UTF_8.toString)
-          val encodedValue = URLEncoder.encode(v, StandardCharsets.UTF_8.toString)
-          s"$encodedKey=$encodedValue"
-        }
+    toQueryStringMap(config).iterator
+      .flatMap { (key, values) =>
+        val encodedKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString)
+        values.iterator.map(v => s"$encodedKey=${URLEncoder.encode(v, StandardCharsets.UTF_8.toString)}")
       }
       .mkString("&")
 }
@@ -69,7 +55,7 @@ enum ObjWriteMode:
   case Brackets, Dots
 
 /* exceptions */
-sealed class QuersonException(msg: String, cause: Throwable = null) extends Exception(msg, cause)
+sealed class QuersonException(msg: String, cause: Throwable | Null = null) extends Exception(msg, cause)
 
 final class ParsingException(val errors: Seq[ParseError])
     extends QuersonException(

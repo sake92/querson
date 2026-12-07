@@ -1,589 +1,250 @@
 package ba.sake.querson
 
-import java.net.*
+import java.net.URI
 import java.time.*
 import java.util.UUID
 
-import scala.quoted.*
-import scala.compiletime.summonInline
-import NamedTuple.AnyNamedTuple
-import NamedTuple.Names
-import NamedTuple.DropNames
-import NamedTuple.withNames
+import scala.collection.mutable
+import scala.compiletime.{constValueTuple, erasedValue, error, summonAll, summonFrom, summonInline}
 import scala.deriving.Mirror
-import scala.reflect.ClassTag
-import scala.collection.mutable.ArrayDeque
+import scala.quoted.*
 import scala.util.Try
+import scala.util.control.NonFatal
+import NamedTuple.{AnyNamedTuple, DropNames, Names}
 
-import QueryStringData.*
-
-/** Maps a `T` to/from query params string map
+/** Maps a `T` to and from query params. Derive it, or map an existing instance with [[bimap]] or [[emap]].
   */
 trait QueryStringRW[T] {
 
-  def write(path: String, value: T): QueryStringData
+  private[querson] def parse(path: String, node: QueryNode): T
 
-  def parse(path: String, qsData: QueryStringData): T
+  private[querson] def write(key: String, value: T, out: QueryStringWriter): Unit
 
-  /** Parses a flat map without constructing the intermediate query-string AST. Returns None when the map requires the
-    * general nested-key parser.
+  /** Value used when the key is missing */
+  private[querson] def default: Option[T] = None
+
+  /** Whether `node` may hold a `T`, to choose a member of a union: an object needs at least one of its fields */
+  private[querson] def matches(node: QueryNode): Boolean = true
+
+  /** Converts in both directions. An exception thrown by `read`, like a constructor's `require`, is reported as an
+    * error at the value's path, with the exception's message; use [[emap]] to choose the message. The result has no
+    * default, see [[withDefault]].
     */
-  def parseFlat(qsMap: QueryStringMap): Option[T] = None
+  final def bimap[U](read: T => U)(write: U => T): QueryStringRW[U] =
+    mapped(
+      (path, value) =>
+        try read(value)
+        catch {
+          case e: QuersonException => throw e
+          case NonFatal(e) =>
+            val reason = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
+            throw ParsingException(ParseError(path, reason, Some(value)))
+        },
+      write
+    )
 
-  /** Parses the raw values belonging to one key. */
-  def parseValues(path: String, values: Seq[String]): T =
-    parse(path, Sequence(values.map(Simple.apply)))
-
-  /** Global default for `T` when key is missing.
+  /** Converts in both directions; a `Left(message)` from `read` is reported as an error at the value's path. The result
+    * has no default, see [[withDefault]].
     */
-  def default: Option[T] = None
+  final def emap[U](read: T => Either[String, U])(write: U => T): QueryStringRW[U] =
+    mapped(
+      (path, value) =>
+        read(value) match {
+          case Right(result) => result
+          case Left(message) => throw ParsingException(ParseError(path, message, Some(value)))
+        },
+      write
+    )
 
-  def bimap[U](f: U => T, g: T => U, default: Option[U] = None): QueryStringRW[U] =
+  /** This instance, using `value` when the key is missing */
+  final def withDefault(value: T): QueryStringRW[T] = {
     val self = this
-    val _default = default
-    new QueryStringRW[U] {
-      override def parse(path: String, qsData: QueryStringData): U =
-        g(self.parse(path, qsData))
-      override def parseFlat(qsMap: QueryStringMap): Option[U] =
-        self.parseFlat(qsMap).map(g)
-      override def parseValues(path: String, values: Seq[String]): U =
-        g(self.parseValues(path, values))
-      override def write(path: String, value: U): QueryStringData =
-        self.write(path, f(value))
-      override def default: Option[U] = _default
+    new QueryStringRW[T] {
+      def parse(path: String, node: QueryNode): T = self.parse(path, node)
+      def write(key: String, v: T, out: QueryStringWriter): Unit = self.write(key, v, out)
+      override def default: Option[T] = Some(value)
+      override def matches(node: QueryNode): Boolean = self.matches(node)
     }
+  }
+
+  private[querson] final def mapped[U](read: (String, T) => U, write: U => T): QueryStringRW[U] = {
+    val self = this
+    val writeU = write
+    new QueryStringRW[U] {
+      def parse(path: String, node: QueryNode): U = read(path, self.parse(path, node))
+      def write(key: String, value: U, out: QueryStringWriter): Unit = self.write(key, writeU(value), out)
+      override def matches(node: QueryNode): Boolean = self.matches(node)
+    }
+  }
 }
 
 object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   def apply[T](using instance: QueryStringRW[T]): QueryStringRW[T] = instance
 
-  given [T <: Singleton](using v: ValueOf[T]): QueryStringRW[T] with {
-    private val expected = v.value.toString
-
-    override def write(path: String, value: T): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): T =
-      val str = QueryStringRW[String].parse(path, qsData)
-      if str == expected then v.value
-      else
-        throw ParsingException(
-          ParseError(path, s"expected literal '$expected' but got '$str'", Some(str))
-        )
-  }
-
   given QueryStringRW[String] with {
-    override def write(path: String, value: String): QueryStringData =
-      Simple(value)
+    private[querson] def parse(path: String, node: QueryNode): String = node match
+      case v: ValueNode => v.value
+      case s: SeqNode =>
+        if s.length == 0 then throw ParsingException(ParseError(path, "is missing"))
+        val value = s.valueAt(0)
+        if value == null then invalidType(path, s) else value
+      case o: ObjNode => invalidType(path, o)
 
-    override def parse(path: String, qsData: QueryStringData): String = qsData match
-      case Simple(value)                    => value
-      case Sequence(Seq(Simple(value), _*)) => value
-      case Sequence(Seq())                  => parseError(path, s"is missing")
-      case other                            => parseError(path, s"has invalid type: ${other.tpe}")
+    private[querson] def write(key: String, value: String, out: QueryStringWriter): Unit =
+      out.add(key, value)
 
-    override def parseValues(path: String, values: Seq[String]): String =
-      values.headOption.getOrElse(parseError(path, s"is missing"))
+    private def invalidType(path: String, node: QueryNode): Nothing =
+      throw ParsingException(ParseError(path, s"has invalid type: ${node.tpe}"))
   }
 
-  given QueryStringRW[Boolean] with {
-    override def write(path: String, value: Boolean): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): Boolean =
-      val str = QueryStringRW[String].parse(path, qsData)
-      str.toBooleanOption.getOrElse(typeError(path, "Boolean", str))
-
-    override def parseValues(path: String, values: Seq[String]): Boolean =
-      val str = QueryStringRW[String].parseValues(path, values)
-      str.toBooleanOption.getOrElse(typeError(path, "Boolean", str))
+  given [T <: Singleton](using v: ValueOf[T]): QueryStringRW[T] = {
+    val expected = v.value.toString
+    QueryStringRW[String].emap(str => Either.cond(str == expected, v.value, s"expected literal '$expected'"))(
+      _.toString
+    )
   }
 
-  given QueryStringRW[Int] with {
-    override def write(path: String, value: Int): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
+  given QueryStringRW[Boolean] = fromString("Boolean")(_.toBooleanOption)
+  given QueryStringRW[Int] = fromString("Int")(_.toIntOption)
+  given QueryStringRW[Long] = fromString("Long")(_.toLongOption)
+  given QueryStringRW[Double] = fromString("Double")(_.toDoubleOption)
+  given QueryStringRW[UUID] = fromString("UUID")(str => Try(UUID.fromString(str)).toOption)
+  given QueryStringRW[URI] = fromString("URI")(str => Try(URI(str)).toOption)
+  given QueryStringRW[Instant] = fromString("Instant")(str => Try(Instant.parse(str)).toOption)
+  given QueryStringRW[LocalDate] = fromString("LocalDate")(str => Try(LocalDate.parse(str)).toOption)
+  given QueryStringRW[LocalDateTime] = fromString("LocalDateTime")(str => Try(LocalDateTime.parse(str)).toOption)
+  given QueryStringRW[Duration] = fromString("Duration")(str => Try(Duration.parse(str)).toOption)
+  given QueryStringRW[Period] = fromString("Period")(str => Try(Period.parse(str)).toOption)
 
-    override def parse(path: String, qsData: QueryStringData): Int =
-      val str = QueryStringRW[String].parse(path, qsData)
-      str.toIntOption.getOrElse(typeError(path, "Int", str))
-
-    override def parseValues(path: String, values: Seq[String]): Int =
-      val str = QueryStringRW[String].parseValues(path, values)
-      str.toIntOption.getOrElse(typeError(path, "Int", str))
-  }
-
-  given QueryStringRW[Long] with {
-    override def write(path: String, value: Long): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): Long =
-      val str = QueryStringRW[String].parse(path, qsData)
-      str.toLongOption.getOrElse(typeError(path, "Long", str))
-
-    override def parseValues(path: String, values: Seq[String]): Long =
-      val str = QueryStringRW[String].parseValues(path, values)
-      str.toLongOption.getOrElse(typeError(path, "Long", str))
-  }
-
-  given QueryStringRW[Double] with {
-    override def write(path: String, value: Double): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): Double =
-      val str = QueryStringRW[String].parse(path, qsData)
-      str.toDoubleOption.getOrElse(typeError(path, "Double", str))
-
-    override def parseValues(path: String, values: Seq[String]): Double =
-      val str = QueryStringRW[String].parseValues(path, values)
-      str.toDoubleOption.getOrElse(typeError(path, "Double", str))
-  }
-
-  given QueryStringRW[UUID] with {
-    override def write(path: String, value: UUID): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): UUID =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(UUID.fromString(str)).toOption.getOrElse(typeError(path, "UUID", str))
-
-    override def parseValues(path: String, values: Seq[String]): UUID =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(UUID.fromString(str)).toOption.getOrElse(typeError(path, "UUID", str))
-  }
-
-  // java.net
-  given QueryStringRW[URI] with {
-    override def write(path: String, value: URI): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): URI =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(URI(str)).toOption.getOrElse(typeError(path, "URI", str))
-
-    override def parseValues(path: String, values: Seq[String]): URI =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(URI(str)).toOption.getOrElse(typeError(path, "URI", str))
-  }
-
-  // java.time
-  given QueryStringRW[Instant] with {
-    override def write(path: String, value: Instant): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): Instant =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(Instant.parse(str)).toOption.getOrElse(typeError(path, "Instant", str))
-
-    override def parseValues(path: String, values: Seq[String]): Instant =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(Instant.parse(str)).toOption.getOrElse(typeError(path, "Instant", str))
-  }
-
-  given QueryStringRW[LocalDate] with {
-    override def write(path: String, value: LocalDate): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): LocalDate =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(LocalDate.parse(str)).toOption.getOrElse(typeError(path, "LocalDate", str))
-
-    override def parseValues(path: String, values: Seq[String]): LocalDate =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(LocalDate.parse(str)).toOption.getOrElse(typeError(path, "LocalDate", str))
-  }
-
-  given QueryStringRW[LocalDateTime] with {
-    override def write(path: String, value: LocalDateTime): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): LocalDateTime =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(LocalDateTime.parse(str)).toOption.getOrElse(typeError(path, "LocalDateTime", str))
-
-    override def parseValues(path: String, values: Seq[String]): LocalDateTime =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(LocalDateTime.parse(str)).toOption.getOrElse(typeError(path, "LocalDateTime", str))
-  }
-
-  given QueryStringRW[Duration] with {
-    override def write(path: String, value: Duration): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): Duration =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(Duration.parse(str)).toOption.getOrElse(typeError(path, "Duration", str))
-
-    override def parseValues(path: String, values: Seq[String]): Duration =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(Duration.parse(str)).toOption.getOrElse(typeError(path, "Duration", str))
-  }
-
-  given QueryStringRW[Period] with {
-    override def write(path: String, value: Period): QueryStringData =
-      QueryStringRW[String].write(path, value.toString)
-
-    override def parse(path: String, qsData: QueryStringData): Period =
-      val str = QueryStringRW[String].parse(path, qsData)
-      Try(Period.parse(str)).toOption.getOrElse(typeError(path, "Period", str))
-
-    override def parseValues(path: String, values: Seq[String]): Period =
-      val str = QueryStringRW[String].parseValues(path, values)
-      Try(Period.parse(str)).toOption.getOrElse(typeError(path, "Period", str))
-  }
+  /** A type written with `toString`, and read with `parse`; `None` is reported as "invalid <name>" */
+  private[querson] def fromString[T](name: String)(parse: String => Option[T]): QueryStringRW[T] =
+    QueryStringRW[String].mapped(
+      (path, str) => parse(str).getOrElse(throw ParsingException(ParseError(path, s"invalid $name", Some(str)))),
+      _.toString
+    )
 
   /* collections */
-  given [T](using fqsp: QueryStringRW[T]): QueryStringRW[Option[T]] with {
-    override def write(path: String, value: Option[T]): QueryStringData =
-      QueryStringRW[Seq[T]].write(path, value.toSeq)
 
-    override def parse(path: String, qsData: QueryStringData): Option[T] = qsData match
-      case Sequence(values) if values.forall(_.isInstanceOf[Simple]) =>
-        val firstNonEmptyIndex = QueryStringRW[Seq[String]].parse(path, qsData).indexWhere(_.nonEmpty)
-        Option.when(firstNonEmptyIndex >= 0) {
-          QueryStringRW[Seq[T]].parse(path, qsData)(firstNonEmptyIndex)
-        }
-      case Sequence(values) =>
-        val firstNonEmptyIndex = values.indexWhere {
-          case Simple(value) => value.nonEmpty
-          case _             => true
-        }
-        Option.when(firstNonEmptyIndex >= 0) {
-          fqsp.parse(s"$path[$firstNonEmptyIndex]", values(firstNonEmptyIndex))
-        }
-      case obj: Obj =>
-        Some(fqsp.parse(path, obj))
-      case other =>
-        val firstNonEmptyIndex = QueryStringRW[Seq[String]].parse(path, other).indexWhere(_.nonEmpty)
-        Option.when(firstNonEmptyIndex >= 0) {
-          QueryStringRW[Seq[T]].parse(path, other)(firstNonEmptyIndex)
-        }
+  /** Reads the first value that is not an empty string, so `?opt=` is `None` */
+  given [T](using rw: QueryStringRW[T]): QueryStringRW[Option[T]] with {
+    private[querson] def parse(path: String, node: QueryNode): Option[T] = node match
+      case v: ValueNode => Option.when(v.value.nonEmpty)(rw.parse(path, v))
+      case s: SeqNode =>
+        var i = 0
+        while i < s.length && s.valueAt(i) == "" do i += 1
+        Option.when(i < s.length)(rw.parse(s"$path[$i]", s(i)))
+      case o: ObjNode => Some(rw.parse(path, o))
 
-    override def default: Option[Option[T]] = Some(None)
+    private[querson] def write(key: String, value: Option[T], out: QueryStringWriter): Unit =
+      value.foreach(v => rw.write(out.itemKey(key, 0), v, out))
+
+    override private[querson] def default: Option[Option[T]] = Some(None)
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Seq[T]] with {
-    override def write(path: String, values: Seq[T]): QueryStringData =
-      val data = values.map(v => rw.write(path, v))
-      Sequence(data)
+    private[querson] def parse(path: String, node: QueryNode): Seq[T] = parseItems(path, node, "Seq")
 
-    override def parse(path: String, qsData: QueryStringData): Seq[T] = qsData match
-      case Sequence(values) => parseRethrowingErrors(path, values)
-      case other            => typeMismatchError(path, "Seq", other, None)
+    private[querson] def write(key: String, values: Seq[T], out: QueryStringWriter): Unit =
+      writeItems(key, values, out)
 
-    override def default: Option[Seq[T]] = Some(Seq.empty)
+    override private[querson] def default: Option[Seq[T]] = Some(Seq.empty)
   }
 
   given [T](using rw: QueryStringRW[T]): QueryStringRW[Set[T]] with {
-    override def write(path: String, values: Set[T]): QueryStringData =
-      QueryStringRW[Seq[T]].write(path, values.toSeq)
+    private[querson] def parse(path: String, node: QueryNode): Set[T] = parseItems(path, node, "Set").toSet
 
-    override def parse(path: String, qsData: QueryStringData): Set[T] = qsData match
-      case Sequence(values) => parseRethrowingErrors(path, values).toSet
-      case other            => typeMismatchError(path, "Set", other, None)
+    private[querson] def write(key: String, values: Set[T], out: QueryStringWriter): Unit =
+      writeItems(key, values, out)
 
-    override def default: Option[Set[T]] = Some(Set.empty)
+    override private[querson] def default: Option[Set[T]] = Some(Set.empty)
   }
 
-  private def parseRethrowingErrors[T](path: String, values: Seq[QueryStringData])(using
+  private def parseItems[T](path: String, node: QueryNode, expected: String)(using rw: QueryStringRW[T]): Vector[T] =
+    node match
+      case s: SeqNode =>
+        val acc = Vector.newBuilder[T]
+        val errors = ParseErrors()
+        var i = 0
+        while i < s.length do {
+          errors.collect(acc += rw.parse(s"$path[$i]", s(i)))
+          i += 1
+        }
+        errors.throwIfAny()
+        acc.result()
+      case other => typeMismatch(path, expected, other)
+
+  private def writeItems[T](key: String, values: Iterable[T], out: QueryStringWriter)(using
       rw: QueryStringRW[T]
-  ): Seq[T] = {
-    val parsedValues = ArrayDeque.empty[T]
-    val keyErrors = ArrayDeque.empty[ParseError]
-    values.zipWithIndex.foreach { case (v, i) =>
-      val subPath = s"$path[$i]"
-      try {
-        parsedValues += rw.parse(subPath, v)
-      } catch {
-        case pe: ParsingException =>
-          keyErrors ++= pe.errors
-      }
+  ): Unit = {
+    var i = 0
+    values.foreach { v =>
+      rw.write(out.itemKey(key, i), v, out)
+      i += 1
     }
-    if keyErrors.nonEmpty then throw ParsingException(keyErrors.toSeq)
-
-    parsedValues.toSeq
   }
 
-  /* macro derived instances */
-  inline def derived[T]: QueryStringRW[T] = ${ derivedMacro[T] }
+  /* derived instances */
 
-  private def derivedMacro[T: Type](using Quotes): Expr[QueryStringRW[T]] = {
-    import quotes.reflect.*
+  /** Derives an instance for a case class, or for an enum with singleton cases only (written as the case name) */
+  inline def derived[T](using m: Mirror.Of[T]): QueryStringRW[T] =
+    inline m match
+      case p: Mirror.ProductOf[T] =>
+        ProductRW[T](
+          labels[p.MirroredElemLabels],
+          instances[p.MirroredElemTypes],
+          defaultValues[T],
+          args => p.fromProduct(Tuple.fromArray(args))
+        )
+      case s: Mirror.SumOf[T] =>
+        enumRW[T](labels[s.MirroredElemLabels], singletons[s.MirroredElemTypes, T], s.ordinal)
 
-    // only summon ProductOf ??
-    val mirror: Expr[Mirror.Of[T]] = Expr.summon[Mirror.Of[T]].getOrElse {
-      report.errorAndAbort(
-        s"Cannot derive QueryStringRW[${Type.show[T]}] automatically because ${Type.show[T]} is not an ADT"
-      )
-    }
-
-    mirror match
-      case '{
-            type label <: Tuple;
-            $m: Mirror.ProductOf[T] { type MirroredElemTypes = elementTypes; type MirroredElemLabels = `label` }
-          } =>
-        val rwInstancesExpr = summonInstances[elementTypes]
-        val rwInstances = Expr.ofList(rwInstancesExpr)
-        val labels = Expr(Type.valueOfTuple[label].map(_.toList.map(_.toString)).getOrElse(List.empty))
-        val defaultValues = defaultValuesExpr[T]
-
-        '{
-          new QueryStringRW[T] {
-            override def write(path: String, value: T): QueryStringData = {
-              val queryStringMap = scala.collection.mutable.Map.empty[String, QueryStringData]
-              val valueAsProd = ${ 'value.asExprOf[Product] }
-              $labels.zip(valueAsProd.productIterator).zip($rwInstances).foreach { case ((k, v), rw) =>
-                val res = rw.asInstanceOf[QueryStringRW[Any]].write(k, v)
-                queryStringMap += (k -> res)
-              }
-              Obj(queryStringMap.toMap)
-            }
-
-            override def parse(path: String, qsData: QueryStringData): T = {
-              val qParamsMap =
-                if qsData.isInstanceOf[Obj] then qsData.asInstanceOf[Obj].values
-                else typeMismatchError(path, "Object", qsData, None)
-
-              val arguments = ArrayDeque.empty[Any]
-              val keyErrors = ArrayDeque.empty[ParseError]
-              val defaultValuesMap = $defaultValues.toMap
-
-              $labels.zip($rwInstances).foreach { case (label, rw) =>
-                val keyPath = if path.isBlank then label else s"$path.$label"
-                val keyPresent = qParamsMap.contains(label)
-
-                val globalDefault = rw.default
-                val hasGlobalDefault = globalDefault.nonEmpty
-
-                val defaultOpt = defaultValuesMap(label)
-                val hasLocalDefault = defaultOpt.isDefined
-
-                if !keyPresent && !hasGlobalDefault && !hasLocalDefault then
-                  keyErrors += ParseError(keyPath, "is missing")
-                else {
-                  val argOpt = qParamsMap
-                    .get(label)
-                    .flatMap { qsData =>
-                      try {
-                        Some(rw.parse(keyPath, qsData))
-                      } catch {
-                        case pe: ParsingException =>
-                          keyErrors ++= pe.errors
-                          None
-                      }
-                    }
-
-                  argOpt
-                    .orElse(defaultOpt.map(_()))
-                    .orElse(globalDefault)
-                    .foreach { arg =>
-                      arguments += arg
-                    }
-                }
-              }
-
-              if keyErrors.nonEmpty then throw ParsingException(keyErrors.toSeq)
-
-              $m.fromProduct(Tuple.fromArray(arguments.toArray))
-            }
-
-            override def parseFlat(qsMap: QueryStringMap): Option[T] = {
-              if !qsMap.keysIterator.forall(isFlatKey) then None
-              else {
-                val arguments = ArrayDeque.empty[Any]
-                val keyErrors = ArrayDeque.empty[ParseError]
-                val defaultValuesMap = $defaultValues.toMap
-
-                $labels.zip($rwInstances).foreach { case (label, rw) =>
-                  val keyPath = label
-                  val keyPresent = qsMap.contains(label)
-
-                  val globalDefault = rw.default
-                  val hasGlobalDefault = globalDefault.nonEmpty
-
-                  val defaultOpt = defaultValuesMap(label)
-                  val hasLocalDefault = defaultOpt.isDefined
-
-                  if !keyPresent && !hasGlobalDefault && !hasLocalDefault then
-                    keyErrors += ParseError(keyPath, "is missing")
-                  else {
-                    val argOpt = qsMap
-                      .get(label)
-                      .flatMap { values =>
-                        try {
-                          Some(rw.parseValues(keyPath, values))
-                        } catch {
-                          case pe: ParsingException =>
-                            keyErrors ++= pe.errors
-                            None
-                        }
-                      }
-
-                    argOpt
-                      .orElse(defaultOpt.map(_()))
-                      .orElse(globalDefault)
-                      .foreach { arg =>
-                        arguments += arg
-                      }
-                  }
-                }
-
-                if keyErrors.nonEmpty then throw ParsingException(keyErrors.toSeq)
-
-                Some($m.fromProduct(Tuple.fromArray(arguments.toArray)))
-              }
-            }
-          }
-        }
-
-      case '{
-            type label <: Tuple;
-            $m: Mirror.SumOf[T] { type MirroredElemLabels = `label` }
-          } =>
-        val labels = Expr(Type.valueOfTuple[label].map(_.toList.map(_.toString)).getOrElse(List.empty))
-
-        val isSingleCasesEnum = isSingletonCasesEnum[T]
-        if !isSingleCasesEnum then
-          report.errorAndAbort(
-            s"Cannot derive QueryStringRW[${Type.show[T]}] automatically because ${Type.show[T]} is not a singleton-cases enum"
-          )
-
-        val companion = TypeRepr.of[T].typeSymbol.companionModule.termRef
-        val valueOfSelect = Select.unique(Ident(companion), "valueOf").symbol
-        '{
-          new QueryStringRW[T] {
-            override def write(path: String, value: T): QueryStringData =
-              val index = $m.ordinal(value)
-              val label = $labels(index)
-              QueryStringRW[String].write(path, label)
-
-            override def parse(path: String, qsData: QueryStringData): T =
-              ${
-                val labelQuote = '{ QueryStringRW[String].parse(path, qsData) }
-                val tryBlock =
-                  Block(Nil, Apply(Select(Ident(companion), valueOfSelect), List(labelQuote.asTerm))).asExprOf[T]
-                '{
-                  try {
-                    $tryBlock
-                  } catch {
-                    case _: IllegalArgumentException =>
-                      throw ParsingException(
-                        ParseError(
-                          path,
-                          s"Enum value not found: '${$labelQuote}'. Possible values: ${$labels.map(l => s"'$l'").mkString(", ")}",
-                          Some($labelQuote)
-                        )
-                      )
-                  }
-                }
-
-              }
-          }
-        }
-
-      case _ => report.errorAndAbort("Sum types are not supported")
+  private[querson] def enumRW[T](labels: Array[String], values: List[T], ordinal: T => Int): QueryStringRW[T] = {
+    val byLabel = labels.zip(values).toMap
+    val possible = labels.map(l => s"'$l'").mkString(", ")
+    QueryStringRW[String].emap { label =>
+      byLabel.get(label).toRight(s"Enum value not found: '$label'. Possible values: $possible")
+    }(value => labels(ordinal(value)))
   }
 
-  inline given autoderiveUnion[T: IsUnion]: QueryStringRW[T] = ${ deriveUnionTC[T] }
+  private inline def singletons[Elems <: Tuple, T]: List[T] =
+    inline erasedValue[Elems] match
+      case _: EmptyTuple     => Nil
+      case _: (elem *: rest) => singleton[elem, T] :: singletons[rest, T]
 
-  private def deriveUnionTC[T: Type](using Quotes): Expr[QueryStringRW[T]] = {
-    import quotes.reflect.*
-    TypeRepr.of[T] match {
-      case OrType(left, right) =>
-        left.asType match {
-          case '[l] =>
-            right.asType match {
-              case '[r] =>
-                val leftMatcher = matchingFieldsExpr[l]
-                val rightMatcher = matchingFieldsExpr[r]
-                '{
-                  new QueryStringRW[T] {
-                    override def write(path: String, value: T): QueryStringData = value match {
-                      case a: l => summonInline[QueryStringRW[l]].write(path, a)
-                      case b: r => summonInline[QueryStringRW[r]].write(path, b)
-                    }
-                    override def parse(path: String, qsData: QueryStringData): T = {
-                      val leftRW = summonInline[QueryStringRW[l]]
-                      val rightRW = summonInline[QueryStringRW[r]]
-                      if ! $leftMatcher(qsData) && $rightMatcher(qsData) then
-                        rightRW.parse(path, qsData).asInstanceOf[T]
-                      else
-                        try leftRW.parse(path, qsData).asInstanceOf[T]
-                        catch case _: QuersonException => rightRW.parse(path, qsData).asInstanceOf[T]
-                    }
-                  }
-                }
-            }
-        }
+  private inline def singleton[E, T]: T =
+    summonFrom {
+      case v: ValueOf[E] => v.value.asInstanceOf[T]
       case _ =>
-        report.errorAndAbort(s"Cannot automatically derive QueryStringRW for non-union type ${Type.show[T]}")
+        error("Cannot derive QueryStringRW for a sum type with non-singleton cases, only for an enum of singletons")
     }
-  }
 
-  private def matchingFieldsExpr[T: Type](using Quotes): Expr[QueryStringData => Boolean] = {
+  inline given autoderiveUnion[T: IsUnion]: QueryStringRW[T] = ${ deriveUnion[T] }
+
+  private def deriveUnion[T: Type](using Quotes): Expr[QueryStringRW[T]] = {
     import quotes.reflect.*
-    TypeRepr.of[T].dealias match {
+    TypeRepr.of[T].dealias match
       case OrType(left, right) =>
-        left.asType match {
+        left.asType match
           case '[l] =>
-            right.asType match {
+            right.asType match
               case '[r] =>
-                val leftMatcher = matchingFieldsExpr[l]
-                val rightMatcher = matchingFieldsExpr[r]
-                '{ (qsData: QueryStringData) => $leftMatcher(qsData) || $rightMatcher(qsData) }
-            }
-        }
-      case tpe if tpe.typeSymbol == TypeRepr.of[(field: Int)].typeSymbol =>
-        val fieldNames = namedTupleFieldNames(tpe)
-        val fieldNamesExpr = Expr(fieldNames)
-        '{ (qsData: QueryStringData) =>
-          qsData match {
-            case Obj(fields) => $fieldNamesExpr.exists(fields.contains)
-            case _           => false
-          }
-        }
-      case _ => '{ (_: QueryStringData) => true }
-    }
+                '{
+                  UnionRW[T](
+                    summonInline[QueryStringRW[l]].asInstanceOf[QueryStringRW[Any]],
+                    summonInline[QueryStringRW[r]].asInstanceOf[QueryStringRW[Any]],
+                    // named tuples erase to plain tuples, so `(a: X) | (b: X)` always writes the left one
+                    (value: T) => value.isInstanceOf[l @unchecked]
+                  )
+                }
+      case _ => report.errorAndAbort(s"Cannot derive QueryStringRW for non-union type ${Type.show[T]}")
   }
-
-  private def namedTupleFieldNames(using quotes: Quotes)(tpe: quotes.reflect.TypeRepr): List[String] = {
-    import quotes.reflect.*
-    tpe match {
-      case AppliedType(_, namesType :: _ :: Nil) =>
-        namesType match {
-          case AppliedType(_, nameTypes) =>
-            nameTypes.flatMap(_.dealias match {
-              case ConstantType(StringConstant(name)) => Some(name)
-              case _                                  => None
-            })
-          case _ => Nil
-        }
-      case _ => Nil
-    }
-  }
-
-  /* macro utils */
-  private def summonInstances[Elems: Type](using Quotes): List[Expr[QueryStringRW[?]]] =
-    Type.of[Elems] match
-      case '[elem *: elems] => summonInstance[elem] :: summonInstances[elems]
-      case '[EmptyTuple]    => Nil
-
-  private def summonInstance[Elem: Type](using Quotes): Expr[QueryStringRW[Elem]] =
-    import quotes.reflect.*
-    Expr.summon[QueryStringRW[Elem]].getOrElse {
-      report.errorAndAbort(
-        s"There is no instance of QueryStringRW[${Type.show[Elem]}] available"
-      )
-    }
-
-  private def isSingletonCasesEnum[T: Type](using Quotes): Boolean =
-    import quotes.reflect.*
-    val ts = TypeRepr.of[T].typeSymbol
-    ts.flags.is(Flags.Enum) && ts.companionClass.methodMember("values").nonEmpty
 
   // Calls the compiler-generated `Companion.<init>$default$N` method for each field with a default.
   // Unlike reading the default expression's tree, this works without -Yretain-trees.
-  private def defaultValuesExpr[T: Type](using Quotes): Expr[List[(String, Option[() => Any])]] =
+  private inline def defaultValues[T]: Array[Option[() => Any]] = ${ defaultValuesExpr[T] }
+
+  private def defaultValuesExpr[T: Type](using Quotes): Expr[Array[Option[() => Any]]] = {
     import quotes.reflect.*
     val tpe = TypeRepr.of[T].dealias
     val sym = tpe.typeSymbol
@@ -603,83 +264,109 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
             val call = if takesTypeParams then select.appliedToTypes(tpe.typeArgs) else select
             call.asExprOf[Any]
           }
-        val label = Expr(param.name)
         defaultValue match
-          case None        => '{ $label -> None }
-          case Some(value) => '{ $label -> Some(() => $value) }
+          case None        => '{ None }
+          case Some(value) => '{ Some(() => $value) }
       }
-    Expr.ofList(terms)
+    '{ Array(${ Varargs(terms) }*) }
+  }
 
-  /* utils */
-  private def typeError(path: String, tpe: String, value: Any): Nothing =
-    throw ParsingException(ParseError(path, s"invalid $tpe", Some(value)))
-
-  private def typeMismatchError(
-      path: String,
-      expectedType: String,
-      qsData: QueryStringData,
-      value: Option[Any]
-  ): Nothing =
-    throw ParsingException(
-      ParseError(path, s"should be ${expectedType} but it is ${qsData.tpe}", value)
-    )
-
-  private def parseError(path: String, msg: String): Nothing =
-    throw ParsingException(ParseError(path, msg))
+  private[querson] def typeMismatch(path: String, expected: String, node: QueryNode): Nothing =
+    throw ParsingException(ParseError(path, s"should be $expected but it is ${node.tpe}"))
 }
 
 private[querson] trait LowPriorityQueryStringRWInstances {
 
   inline given autoderiveNamedTuple[T <: AnyNamedTuple]: QueryStringRW[T] = {
-    val fieldNames = compiletime.constValueTuple[Names[T]].productIterator.asInstanceOf[Iterator[String]].toSeq
-    val tcInstances =
-      compiletime
-        .summonAll[Tuple.Map[DropNames[T], QueryStringRW]]
-        .productIterator
-        .asInstanceOf[Iterator[QueryStringRW[Any]]]
-        .toSeq
-    deriveNamedTupleTC[T](fieldNames, tcInstances)
+    val fieldLabels = labels[Names[T]]
+    ProductRW[T](
+      fieldLabels,
+      instances[DropNames[T]],
+      Array.fill(fieldLabels.length)(None),
+      args => Tuple.fromArray(args).asInstanceOf[T]
+    )
   }
 
-  private def deriveNamedTupleTC[T](fieldNames: Seq[String], tcInstances: Seq[QueryStringRW[Any]]) =
-    new QueryStringRW[T] {
-      override def write(path: String, value: T): QueryStringData =
-        val fieldValues = value.asInstanceOf[Tuple].productIterator.asInstanceOf[Iterator[Any]]
-        val qsFields = fieldNames.zip(fieldValues).zip(tcInstances).map { case ((name, v), rw) =>
-          name -> rw.write(s"$path.$name", v)
-        }
-        QueryStringData.Obj(qsFields.toMap)
+  protected inline def labels[Labels <: Tuple]: Array[String] =
+    constValueTuple[Labels].toArray.map(_.toString)
 
-      override def parse(path: String, qsData: QueryStringData): T = qsData match {
-        case QueryStringData.Obj(fields) =>
-          val fieldMap = fields.toMap
-          val parsedValues = fieldNames.zip(tcInstances).map { case (name, rw) =>
-            fieldMap.get(name) match {
-              case Some(jv) => rw.parse(s"$path.$name", jv)
-              case None =>
-                rw.default.getOrElse(throw QuersonException(s"Missing field '$name' at path '$path'"))
-            }
-          }
-          val tupleValue = Tuple.fromArray(parsedValues.toArray)
-          withNames(tupleValue).asInstanceOf[T]
-        case _ =>
-          throw QuersonException(s"Expected object at path '$path', found: $qsData")
-      }
+  protected inline def instances[Elems <: Tuple]: Array[QueryStringRW[Any]] =
+    summonAll[Tuple.Map[Elems, QueryStringRW]].toArray.map(_.asInstanceOf[QueryStringRW[Any]])
+}
 
-      override def parseFlat(qsMap: QueryStringMap): Option[T] = {
-        if !qsMap.keysIterator.forall(isFlatKey) then None
-        else {
-          val parsedValues = fieldNames.zip(tcInstances).map { case (name, rw) =>
-            qsMap.get(name) match {
-              case Some(values) => rw.parseValues(s".$name", values)
-              case None =>
-                rw.default.getOrElse(throw QuersonException(s"Missing field '$name' at path ''"))
-            }
-          }
-          val tupleValue = Tuple.fromArray(parsedValues.toArray)
-          Some(withNames(tupleValue).asInstanceOf[T])
+/** A case class or named tuple, read from an object and written field by field. Errors of all fields are reported. */
+private[querson] final class ProductRW[T](
+    labels: Array[String],
+    instances: Array[QueryStringRW[Any]],
+    defaults: Array[Option[() => Any]],
+    construct: Array[Any] => T
+) extends QueryStringRW[T] {
+
+  def parse(path: String, node: QueryNode): T = node match
+    case obj: ObjNode =>
+      val args = new Array[Any](labels.length)
+      val errors = ParseErrors()
+      var i = 0
+      while i < labels.length do {
+        val label = labels(i)
+        def keyPath = if path.isEmpty then label else s"$path.$label"
+        val field = obj.get(label)
+        errors.collect {
+          args(i) =
+            if field != null then instances(i).parse(keyPath, field)
+            else
+              defaults(i) match
+                case Some(default) => default()
+                case None => instances(i).default.getOrElse(throw ParsingException(ParseError(keyPath, "is missing")))
         }
+        i += 1
       }
+      errors.throwIfAny()
+      construct(args)
+    case other => QueryStringRW.typeMismatch(path, "Object", other)
+
+  def write(key: String, value: T, out: QueryStringWriter): Unit = {
+    val product = value.asInstanceOf[Product]
+    var i = 0
+    while i < labels.length do {
+      instances(i).write(out.fieldKey(key, labels(i)), product.productElement(i), out)
+      i += 1
+    }
+  }
+
+  override def matches(node: QueryNode): Boolean = node match
+    case obj: ObjNode => labels.exists(obj.contains)
+    case _            => false
+}
+
+/** `left | right`: reads `right` when only it matches, else tries `left` first */
+private[querson] final class UnionRW[T](left: QueryStringRW[Any], right: QueryStringRW[Any], isLeft: T => Boolean)
+    extends QueryStringRW[T] {
+
+  def parse(path: String, node: QueryNode): T =
+    if !left.matches(node) && right.matches(node) then right.parse(path, node).asInstanceOf[T]
+    else
+      try left.parse(path, node).asInstanceOf[T]
+      catch case _: QuersonException => right.parse(path, node).asInstanceOf[T]
+
+  def write(key: String, value: T, out: QueryStringWriter): Unit =
+    if isLeft(value) then left.write(key, value, out) else right.write(key, value, out)
+
+  override def matches(node: QueryNode): Boolean = left.matches(node) || right.matches(node)
+}
+
+/** Collects the errors of several values, to report them all at once */
+private final class ParseErrors {
+  private var errors: mutable.ArrayBuffer[ParseError] | Null = null
+
+  inline def collect(inline body: Unit): Unit =
+    try body
+    catch {
+      case pe: ParsingException =>
+        if errors == null then errors = mutable.ArrayBuffer.empty
+        errors.nn ++= pe.errors
     }
 
+  def throwIfAny(): Unit =
+    if errors != null then throw ParsingException(errors.nn.toSeq)
 }

@@ -20,7 +20,7 @@ Arguments after `--` are JMH options on both platforms, including `-p shape=flat
 
 | Benchmark | Measures |
 | --- | --- |
-| `QuersonBenchmark` | The intermediate tree (`ast`) and full case-class parsing (`parse`) for flat, nested, indexed and repeated keys. |
+| `QuersonBenchmark` | Case-class parsing (`parse`) and writing (`write`) for flat, nested, indexed and repeated keys. |
 
 Every source in `src/` must compile on both platforms. SMH needs benchmark methods to return a concrete type
 (`AnyRef`, not `Any`) and benchmark classes to be top-level and not `private`. SMH has no profilers (`-prof`).

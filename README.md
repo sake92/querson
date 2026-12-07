@@ -66,12 +66,12 @@ Case-class constructor defaults are supported.
 
 ## Parsing
 
-Parsing starts with `Map[String, Seq[String]]`, or `QueryStringMap`, where each key maps to one or more raw values:
+Parsing starts with a decoded `Map[String, Seq[String]]`, where each key maps to one or more raw values:
 
 ```scala
 import ba.sake.querson.*
 
-val raw: QueryStringMap = Map(
+val raw = Map(
   "q" -> Seq("scala"),
   "page" -> Seq("2")
 )
@@ -110,7 +110,7 @@ val query = SearchParams("Scala web", 2).toQueryString()
 // q=Scala+web&page=2
 ```
 
-Use `toQueryStringMap` when you want raw, unencoded keys and values:
+Use `toQueryStringMap` when you want raw, unencoded keys and values. Keys follow field declaration order:
 
 ```scala
 val values = SearchParams("Scala web", 2).toQueryStringMap()
@@ -213,7 +213,8 @@ val filter = Map("lastname" -> Seq("Hrnjica"))
 // (lastname = "Hrnjica")
 ```
 
-Union candidates are tried in declaration order. Ambiguous inputs use the first candidate that matches.
+Union candidates are tried in declaration order. A case class or named tuple candidate is skipped when none of its
+fields are present but a later candidate's are; ambiguous inputs use the first candidate that parses.
 
 ## Supported types
 
@@ -237,19 +238,22 @@ Querson includes read/write instances for:
 - Scala enums and singleton literal types
 - JVM `URL`
 
-Add custom types with `bimap`:
+Add custom types by mapping an existing instance. `bimap(read)(write)` reports an exception thrown by `read` as a
+`ParseError` at the value's key; `emap` lets `read` return `Left(message)` instead:
 
 ```scala
-enum Color:
-  case Red
-  case Blue
+case class Email(value: String)
 
-given QueryStringRW[Color] =
-  QueryStringRW[String].bimap(
-    value => value.toString,
-    text => Color.valueOf(text)
-  )
+given QueryStringRW[Email] =
+  QueryStringRW[String].emap { text =>
+    Either.cond(text.contains("@"), Email(text), "is not an email")
+  }(_.value)
+
+given QueryStringRW[java.util.Currency] =
+  QueryStringRW[String].bimap(java.util.Currency.getInstance)(_.getCurrencyCode)
 ```
+
+A mapped instance has no default value; add one with `.withDefault(value)`.
 
 ## Benchmarks
 

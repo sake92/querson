@@ -9,7 +9,7 @@ case class QuersonPage(number: Int, size: Int) derives QueryStringRW
 case class NestedQuery(search: String, p: QuersonPage) derives QueryStringRW
 case class RepeatedQuery(a: Seq[String]) derives QueryStringRW
 
-/** Measures Querson on decoded query maps: `ast` builds the intermediate tree, `parse` reads it into a case class.
+/** Measures Querson on decoded query maps: `parse` reads them into a case class, `write` writes that value back.
   * Shapes are flat keys (small and large numbers), dotted and bracketed nesting, indexed (`a[1]`, `a[0]`) and
   * empty-bracket (`a[]`) sequences.
   */
@@ -21,8 +21,9 @@ class QuersonBenchmark {
   @Param(Array("flat", "flat_large", "nested_dot", "nested_bracket", "indexed", "repeated"))
   var shape: String = ""
 
-  private var query: QueryStringMap = Map.empty
-  private var read: QueryStringMap => AnyRef = null
+  private var query: Map[String, Seq[String]] = Map.empty
+  private var read: Map[String, Seq[String]] => AnyRef = compiletime.uninitialized
+  private var writeValue: () => AnyRef = compiletime.uninitialized
 
   @Setup def prepare(): Unit = shape match {
     case "flat" =>
@@ -45,7 +46,13 @@ class QuersonBenchmark {
       read = _.parseQueryStringMap[RepeatedQuery]
   }
 
-  @Benchmark def ast(): QueryStringData = parseQSMap(query)
+  @Setup def prepareWrite(): Unit = read(query) match {
+    case v: SumQuery      => writeValue = () => v.toQueryStringMap()
+    case v: NestedQuery   => writeValue = () => v.toQueryStringMap()
+    case v: RepeatedQuery => writeValue = () => v.toQueryStringMap()
+  }
 
   @Benchmark def parse(): AnyRef = read(query)
+
+  @Benchmark def write(): AnyRef = writeValue()
 }

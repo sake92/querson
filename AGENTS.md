@@ -25,6 +25,7 @@ deder exec -t publishLocal                  # publish locally for testing Sharaf
 - Scalafmt 3.7.15, max 120 chars per line.
 - Derivation reads case class defaults from the generated `<init>$default$N` methods, so `-Yretain-trees` is not needed; don't reintroduce tree-based default lookups.
 - Use `appended`/`prepended`, not `:+` / `+:`.
+- Compiled with `-Yexplicit-nulls`: a nullable value is typed `T | Null`; prefer `Option` in public APIs and keep nulls to internal hot paths.
 
 ## Benchmarks
 
