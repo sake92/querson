@@ -16,14 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Configure CONTEXT7_API_KEY in repository Settings > Secrets and variables > Actions.
+      # Configure CONTEXT7_TOKEN in repository Settings > Secrets and variables > Actions.
       - name: Trigger Context7 refresh
         env:
-          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
+          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_TOKEN }}
           LIBRARY_NAME: /${{ github.repository }}
         run: |
           if [[ -z "$CONTEXT7_API_KEY" ]]; then
-            echo "::error::Set the CONTEXT7_API_KEY repository secret before running this workflow."
+            echo "::error::Set the CONTEXT7_TOKEN repository secret before running this workflow."
             exit 1
           fi
           curl --fail-with-body --silent --show-error --max-time 120 \
