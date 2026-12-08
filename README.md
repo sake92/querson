@@ -8,7 +8,7 @@ sum types and unions, and writes them back to a URL-encoded query string. It is 
 
 ```scala
 //> using scala 3.9.0
-//> using dep ba.sake::querson:<version>
+//> using dep ba.sake::querson:0.25.0
 
 import ba.sake.querson.*
 
@@ -21,7 +21,7 @@ params.copy(page = 2).toQueryString(Config.default.withSeqNoBrackets)
 // q=scala&page=2&tags=web&tags=native
 ```
 
-With sbt, `"ba.sake" %%% "querson" % "<version>"`; with Mill, `mvn"ba.sake::querson::<version>"`.
+With sbt, `"ba.sake" %%% "querson" % "0.25.0"`; with Mill, `mvn"ba.sake::querson::0.25.0"`.
 
 ## Parsing
 
