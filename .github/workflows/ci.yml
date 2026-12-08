@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_call: # allow this workflow to be called from other workflows
 
+# A newer push to the same branch/PR cancels the older run. Release tags get their own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: test
