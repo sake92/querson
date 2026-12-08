@@ -1,0 +1,16 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Querson",
+  "description": "Typed query-string parsing and writing for Scala 3 (JVM, Scala.js, Scala Native): case classes, named tuples, nested objects, sequences, maps, enums, sum types and unions.",
+  "excludeFolders": ["benchmarks", "scripts", ".github"],
+  "rules": [
+    "Use Scala 3 and import ba.sake.querson.*. Derive instances with `derives QueryStringRW` on case classes, enums and sealed traits; named tuples need no derives.",
+    "Parse a raw URL-encoded query string (without the leading ?) or a decoded Map[String, Seq[String]] with .parseQueryString[T](). Use .parseQueryStringEither[T]() to get Left(Seq[ParseError]) instead of a thrown ParsingException, which is faster on Scala.js and Scala Native.",
+    "Write with .toQueryString(config) for an encoded string, or .toQueryStringMap() for raw keys and values. Choose the style with Config.default.withSeqNoBrackets, withSeqEmptyBrackets, withObjBrackets, etc.; every style is read regardless of Config.",
+    "Model optional params with constructor defaults or Option, and lists with Seq/List/Vector/Set; missing or empty values then fall back to the default, None or an empty collection.",
+    "Add custom types by mapping an existing instance: QueryStringRW[String].emap(read returning Either[String, T])(write) or .bimap(read)(write); name them with .withName and .withExample for clearer errors.",
+    "Use @flatten to share fields like paging between params classes, @other Map[String, Seq[String]] to keep unknown params, @delimited(\",\") for comma-separated lists, and @discriminator to rename the @type key of sum types.",
+    "Prefer a sum type (enum or sealed trait) when the query names the case; use a union type only when the case is told apart by which fields are present.",
+    "Querson has no dependency on Sharaf; in Sharaf apps, use Request.current.queryParams[T] or queryParamsValidated[T], which use Querson."
+  ]
+}
