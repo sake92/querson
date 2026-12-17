@@ -12,12 +12,12 @@ class QueryStringWriteSuite extends munit.FunSuite {
   val period: Period = Period.ofDays(1).plusMonths(4)
   val duration: Duration = Duration.ofHours(5).plusSeconds(2)
 
-  val cfgSeqBrackets = Config.default.withSeqBrackets.withObjBrackets
-  val cfgSeqNoBrackets = Config.default.withSeqNoBrackets.withObjBrackets
-  val cfgSeqEmptyBrackets = Config.default.withSeqEmptyBrackets.withObjBrackets
+  val cfgSeqBrackets = WriteOptions.default.withSeqWriteMode(SeqWriteMode.Brackets).withObjWriteMode(ObjWriteMode.Brackets)
+  val cfgSeqNoBrackets = WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets).withObjWriteMode(ObjWriteMode.Brackets)
+  val cfgSeqEmptyBrackets = WriteOptions.default.withSeqWriteMode(SeqWriteMode.EmptyBrackets).withObjWriteMode(ObjWriteMode.Brackets)
 
-  val cfgObjBrackets = Config.default.withSeqNoBrackets.withObjBrackets
-  val cfgObjDots = Config.default.withSeqNoBrackets.withObjDots
+  val cfgObjBrackets = WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets).withObjWriteMode(ObjWriteMode.Brackets)
+  val cfgObjDots = WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets).withObjWriteMode(ObjWriteMode.Dots)
 
   test("toQueryString should write simple query parameters to string, in field order") {
     val res1 =

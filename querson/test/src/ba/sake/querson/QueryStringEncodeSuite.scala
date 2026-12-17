@@ -65,8 +65,8 @@ class QueryStringEncodeSuite extends munit.FunSuite {
 
   test("random values survive toQueryString and parseQueryString, in every write mode") {
     val configs = for {
-      seq <- Seq(Config.default.withSeqBrackets, Config.default.withSeqNoBrackets, Config.default.withSeqEmptyBrackets)
-      config <- Seq(seq.withObjDots, seq.withObjBrackets)
+      seq <- Seq(WriteOptions.default.withSeqWriteMode(SeqWriteMode.Brackets), WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets), WriteOptions.default.withSeqWriteMode(SeqWriteMode.EmptyBrackets))
+      config <- Seq(seq.withObjWriteMode(ObjWriteMode.Dots), seq.withObjWriteMode(ObjWriteMode.Brackets))
     } yield config
     val random = new scala.util.Random(1)
     for _ <- 1 to 1000; config <- configs do {

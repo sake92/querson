@@ -69,38 +69,22 @@ extension [T](value: T)(using rw: QueryStringRW[T]) {
 
   /** Serializes `T` to query params, in field declaration order. Keys and values are **not** URL encoded.
     *
-    * @param config
-    *   Configures how to serialize sequences and nested objects
+    * @param options
+    *   How to write sequences and nested objects
     */
-  def toQueryStringMap(config: Config = Config.default): Map[String, Seq[String]] =
-    val out = QueryStringWriter(config)
+  def toQueryStringMap(options: WriteOptions = WriteOptions.default): Map[String, Seq[String]] =
+    val out = QueryStringWriter(options)
     rw.write("", value, out)
     out.result()
 
   /** Serializes `T` to a query string, with keys and values URL encoded as `application/x-www-form-urlencoded`: UTF-8,
     * a space as `+`, and only ASCII letters, digits and `*-._` unescaped. A lone surrogate is written as U+FFFD.
     *
-    * @param config
-    *   Configures how to serialize sequences and nested objects
+    * @param options
+    *   How to write sequences and nested objects
     */
-  def toQueryString(config: Config = Config.default): String =
-    QueryStringEncoder.encode(toQueryStringMap(config))
-}
-
-/** How to write sequences and nested objects */
-case class Config(seqWriteMode: SeqWriteMode = SeqWriteMode.Brackets, objWriteMode: ObjWriteMode = ObjWriteMode.Dots) {
-  def withSeqBrackets: Config = copy(seqWriteMode = SeqWriteMode.Brackets)
-  def withSeqNoBrackets: Config = copy(seqWriteMode = SeqWriteMode.NoBrackets)
-  def withSeqEmptyBrackets: Config = copy(seqWriteMode = SeqWriteMode.EmptyBrackets)
-
-  def withObjBrackets: Config = copy(objWriteMode = ObjWriteMode.Brackets)
-  def withObjDots: Config = copy(objWriteMode = ObjWriteMode.Dots)
-}
-
-object Config {
-
-  /** Brackets for sequences (`tags[0]`), dots for nested objects (`p.number`) */
-  val default: Config = Config()
+  def toQueryString(options: WriteOptions = WriteOptions.default): String =
+    QueryStringEncoder.encode(toQueryStringMap(options))
 }
 
 enum SeqWriteMode:

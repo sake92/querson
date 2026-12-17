@@ -33,7 +33,7 @@ class SumTypeSuite extends munit.FunSuite {
       "q=x&filter%5B0%5D.%40type=Exact&filter%5B0%5D.value=y&filters%5B0%5D.%40type=All&" +
         "filters%5B1%5D.%40type=Range&filters%5B1%5D.min=2&filters%5B1%5D.max=3&shape.kind=Circle&shape.r=4"
     )
-    for config <- Seq(Config.default, Config.default.withObjBrackets) do
+    for config <- Seq(WriteOptions.default, WriteOptions.default.withObjWriteMode(ObjWriteMode.Brackets)) do
       assertEquals(query.toQueryString(config).parseQueryString[FilterQuery](), query)
   }
 

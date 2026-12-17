@@ -58,8 +58,8 @@ class QueryStringMapSuite extends munit.FunSuite {
   test("a Map is written as an object, in the configured style") {
     val value = QueryMap(Map("status" -> "open"), Map("Blue" -> 3))
     assertEquals(value.toQueryString(), "filter.status=open&counts.Blue=3")
-    assertEquals(value.toQueryString(Config.default.withObjBrackets), "filter%5Bstatus%5D=open&counts%5BBlue%5D=3")
-    for config <- Seq(Config.default, Config.default.withObjBrackets) do
+    assertEquals(value.toQueryString(WriteOptions.default.withObjWriteMode(ObjWriteMode.Brackets)), "filter%5Bstatus%5D=open&counts%5BBlue%5D=3")
+    for config <- Seq(WriteOptions.default, WriteOptions.default.withObjWriteMode(ObjWriteMode.Brackets)) do
       assertEquals(value.toQueryString(config).parseQueryString[QueryMap](), value)
     assertEquals(QueryMap(Map.empty, Map.empty).toQueryString(), "")
   }

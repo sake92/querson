@@ -27,8 +27,8 @@ class OtherSuite extends munit.FunSuite {
       value.toQueryStringMap(),
       Map("q" -> Seq("x"), "page" -> Seq("2"), "size" -> Seq("20")) ++ value.rest
     )
-    assertEquals(value.toQueryStringMap(Config.default.withObjBrackets)("f[a]"), Seq("1"))
-    for config <- Seq(Config.default, Config.default.withObjBrackets, Config.default.withSeqNoBrackets) do {
+    assertEquals(value.toQueryStringMap(WriteOptions.default.withObjWriteMode(ObjWriteMode.Brackets))("f[a]"), Seq("1"))
+    for config <- Seq(WriteOptions.default, WriteOptions.default.withObjWriteMode(ObjWriteMode.Brackets), WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets)) do {
       assertEquals(value.toQueryString(config).parseQueryString[Listing](), value)
       val inObject = ListingInObject(value)
       assertEquals(inObject.toQueryString(config).parseQueryString[ListingInObject](), inObject)

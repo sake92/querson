@@ -14,6 +14,7 @@ deder exec -t test                          # run all tests
 deder exec -t test -m querson-jvm-test-3.9.0     # test one platform
 deder exec -t runMvnApp fmt                 # format with scalafmt
 deder exec -t publishLocal                  # publish locally for testing Sharaf against it
+deder exec -t mimaReportBinaryIssues        # check binary compatibility against the last release
 ```
 
 ## Layout
@@ -25,7 +26,14 @@ deder exec -t publishLocal                  # publish locally for testing Sharaf
 - Scalafmt 3.7.15, max 120 chars per line.
 - Derivation reads case class defaults from the generated `<init>$default$N` methods, so `-Yretain-trees` is not needed; don't reintroduce tree-based default lookups.
 - Use `appended`/`prepended`, not `:+` / `+:`.
+- Options for public API are classes with a private constructor and `withX` setters, like `WriteOptions`, not case classes: a new option then doesn't change any existing signature.
 - Compiled with `-Yexplicit-nulls`: a nullable value is typed `T | Null`; prefer `Option` in public APIs and keep nulls to internal hot paths.
+
+## Binary compatibility
+
+- Keep binary and source compatibility with the last release. Don't change or remove public signatures: adding a parameter, even one with a default, removes the old method from the bytecode. Add an overload instead and keep the old one as a `@deprecated` forwarder. See the [binary compatibility guide](https://github.com/jatcwang/binary-compatibility-guide) for which changes are safe (e.g. case classes, traits, sealed hierarchies). `@unroll` would generate those forwarders automatically, but neither version is usable yet: the [com-lihaoyi/unroll](https://github.com/com-lihaoyi/unroll) compiler plugin has no build for Scala 3.9.0, and the built-in `scala.annotation.unroll` is still experimental in Scala 3.9 (SIP-61), so using it would make Querson's API experimental for its users.
+- Check with MiMa after changing public API: `deder exec -t mimaReportBinaryIssues` (every platform). CI reports problems as warnings without failing. Bump `previousVersions` in the `mima` plugin in `deder.pkl` after each release.
+- When a change can't stay compatible, say so to the user before making it: what breaks, why, and what MiMa reports. Never add a `ProblemFilter` to silence MiMa unless the user has approved that break; such breaks go under `## ⚠️ Breaking changes` in the release notes.
 
 ## Benchmarks
 

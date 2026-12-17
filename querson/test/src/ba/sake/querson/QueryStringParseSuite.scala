@@ -356,7 +356,7 @@ class QueryStringParseSuite extends munit.FunSuite {
 
     assertEquals(serialized.parseQueryString[(person: Option[Named])](), value)
 
-    val noBrackets = value.toQueryStringMap(Config(seqWriteMode = SeqWriteMode.NoBrackets))
+    val noBrackets = value.toQueryStringMap(WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets))
     assertEquals(
       noBrackets,
       Map("person.name" -> Seq("Ada"), "person.age" -> Seq("37"))

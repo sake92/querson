@@ -39,7 +39,7 @@ class DelimitedSuite extends munit.FunSuite {
     )
     assertEquals(value.toQueryString(), "tags=a%2Cb&ids=1%7C2&names=Ada%2C+Alan&q=x%2Cy")
     assertEquals(Tagged(Seq.empty).toQueryStringMap(), Map("q" -> Seq("")))
-    for config <- Seq(Config.default, Config.default.withSeqNoBrackets, Config.default.withObjBrackets) do {
+    for config <- Seq(WriteOptions.default, WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets), WriteOptions.default.withObjWriteMode(ObjWriteMode.Brackets)) do {
       assertEquals(value.toQueryString(config).parseQueryString[Tagged](), value)
       assertEquals(
         TaggedInObject(value).toQueryString(config).parseQueryString[TaggedInObject](),

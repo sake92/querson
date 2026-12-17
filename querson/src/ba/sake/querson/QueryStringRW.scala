@@ -741,7 +741,7 @@ private[querson] object DelimitedValues {
     case other => other
 
   def write(key: String, value: Any, rw: QueryStringRW[Any], separator: String, out: QueryStringWriter): Unit = {
-    val items = QueryStringWriter(Config.default.withSeqNoBrackets)
+    val items = QueryStringWriter(WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets))
     rw.write("", value, items)
     val written = items.result()
     if written.nonEmpty then {

@@ -111,13 +111,15 @@ Keys and values are encoded like the WHATWG URL standard (browsers' `URLSearchPa
 digits and `*-._` kept, a space written as `+`, and everything else as `%XX`. The output is the same on every
 platform; a lone surrogate, which has no UTF-8 form, is written as `�`. `parseQueryString` reads it back unchanged.
 
-A `Config` chooses how sequences and nested objects are written. The default is `Config.default`: brackets for
-sequences and dots for objects. Change it with `withSeqBrackets`, `withSeqNoBrackets`, `withSeqEmptyBrackets`,
-`withObjBrackets` and `withObjDots`, or construct one:
+`WriteOptions` choose how sequences and nested objects are written. The default is `WriteOptions.default`: brackets
+for sequences and dots for objects. Change it with `withSeqWriteMode` and `withObjWriteMode`:
 
 ```scala
-val config = Config(seqWriteMode = SeqWriteMode.NoBrackets, objWriteMode = ObjWriteMode.Brackets)
+val options = WriteOptions.default.withSeqWriteMode(SeqWriteMode.NoBrackets).withObjWriteMode(ObjWriteMode.Brackets)
+params.toQueryString(options)
 ```
+
+`WriteOptions` replaced `Config` in 0.26.0.
 
 | Mode | Example |
 | --- | --- |
@@ -127,7 +129,7 @@ val config = Config(seqWriteMode = SeqWriteMode.NoBrackets, objWriteMode = ObjWr
 | `ObjWriteMode.Dots` | `p.number=3&p.size=50` |
 | `ObjWriteMode.Brackets` | `p[number]=3&p[size]=50` |
 
-All of these styles are read, whatever the `Config`.
+All of these styles are read, whatever the `WriteOptions`.
 
 ## Supported types
 
