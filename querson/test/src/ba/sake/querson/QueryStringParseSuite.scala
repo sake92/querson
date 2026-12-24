@@ -403,32 +403,32 @@ class QueryStringParseSuite extends munit.FunSuite {
       val res2 = Map("a" -> Seq("Red")).parseQueryString[QueryEnum | QuerySeq]()
       assertEquals(res2, QuerySeq(Seq("Red")))
     }
-    locally { // combining named tuples with a union
-       val res1 = Map("firstname" -> Seq("Mujo")).parseQueryString[(firstname: String) | (lastname: String)]()
-       assertEquals(res1, (firstname = "Mujo"))
-       val res2 = Map("lastname" -> Seq("Smith")).parseQueryString[(firstname: String) | (lastname: String)]()
-       assertEquals(res2, (lastname = "Smith"))
+    locally { // candidates told apart by which fields are present
+      val first = Map("firstname" -> Seq("Mujo")).parseQueryString[ByFirstname | ByLastname]()
+      assertEquals(first, ByFirstname("Mujo"))
+      val last = Map("lastname" -> Seq("Smith")).parseQueryString[ByFirstname | ByLastname]()
+      assertEquals(last, ByLastname("Smith"))
     }
     locally {
-      val res = Map("right" -> Seq("value")).parseQueryString[(left: Option[String]) | (right: String)]()
-      assertEquals(res, (right = "value"))
-      val absent = Map.empty[String, Seq[String]].parseQueryString[(left: Option[String]) | (right: String)]()
-      assertEquals(absent, (left = None))
-      val ambiguous = Map("left" -> Seq("left"), "right" -> Seq("right"))
-        .parseQueryString[(left: Option[String]) | (right: String)]()
-      assertEquals(ambiguous, (left = Some("left")))
+      type LeftOrRight = OptionalLeft | (right: String, n: Option[Int])
+      val res = Map("right" -> Seq("value")).parseQueryString[LeftOrRight]()
+      assertEquals(res, (right = "value", n = None))
+      val absent = Map.empty[String, Seq[String]].parseQueryString[LeftOrRight]()
+      assertEquals(absent, OptionalLeft(None))
+      val ambiguous = Map("left" -> Seq("left"), "right" -> Seq("right")).parseQueryString[LeftOrRight]()
+      assertEquals(ambiguous, OptionalLeft(Some("left")))
     }
     locally {
       type First = (first: Option[String], marker: Option[Int])
       type Second = (second: Option[String])
-      type Third = (third: String)
+      type Third = (third: String, x: Option[Int], y: Option[Int])
 
       val suppliedFirst = Map("first" -> Seq("one"), "marker" -> Seq("2"))
         .parseQueryString[First | Second | Third]()
       assertEquals(suppliedFirst, (first = Some("one"), marker = Some(2)))
 
       val suppliedThird = Map("third" -> Seq("three")).parseQueryString[First | Second | Third]()
-      assertEquals(suppliedThird, (third = "three"))
+      assertEquals(suppliedThird, (third = "three", x = None, y = None))
     }
     locally {
       val res = Map("status" -> Seq("2")).parseQueryString[(status: 1 | 2 | 3)]()

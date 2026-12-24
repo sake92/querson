@@ -1,6 +1,7 @@
 package ba.sake.querson
 
 class UnionSuite extends munit.FunSuite {
+  import UnionSuite.*
 
   private def message[T: QueryStringRW](query: String)(using munit.Location): String =
     intercept[ParsingException](query.parseQueryString[T]()).getMessage
@@ -15,9 +16,9 @@ class UnionSuite extends munit.FunSuite {
   }
 
   test("errors of an object member are reported only when its fields are there") {
-    assertEquals(message[(a: Int) | (b: Int)]("a=x"), """a: expected Int, got "x"""")
-    assertEquals(message[(a: Int) | (b: Int)]("b=x"), """b: expected Int, got "x"""")
-    assertEquals(message[(a: Int) | (b: Int)](""), "a: missing; b: missing")
+    assertEquals(message[A | B]("a=x"), """a: expected Int, got "x"""")
+    assertEquals(message[A | B]("b=x"), """b: expected Int, got "x"""")
+    assertEquals(message[A | B](""), "a: missing; b: missing")
   }
 
   test("a missing union is the default of its leftmost member that has one") {
@@ -26,21 +27,30 @@ class UnionSuite extends munit.FunSuite {
     assertEquals(message[(id: Int | String)](""), "id: missing")
   }
 
-  test("named tuples that can't be told apart are not written under wrong names") {
-    type Name = (firstname: String) | (lastname: String)
-    val name = "lastname=Smith".parseQueryString[Name]()
-    val ex = intercept[QuersonException](name.toQueryString())
-    assert(ex.getMessage.contains("named tuples (firstname) and (lastname)"), ex.getMessage)
-
-    type Three = (a: Int, b: Int) | (c: Int) | (d: Int)
-    assertEquals("a=1&b=2".parseQueryString[Three]().toQueryString(), "a=1&b=2")
-    intercept[QuersonException]("d=1".parseQueryString[Three]().toQueryString())
+  test("unions of named tuples with as many fields don't compile, as they can't be told apart when written") {
+    def check(errors: String)(using munit.Location) =
+      assert(errors.contains("named tuples with the same number of fields can't be told apart at runtime"), errors)
+    check(compileErrors("summon[QueryStringRW[(firstname: String) | (lastname: String)]]"))
+    val shown = compileErrors("summon[QueryStringRW[(a: Int) | (a: String)]]")
+    assert(shown.contains("the union of (a: Int) and (a: String): "), shown)
+    check(compileErrors("summon[QueryStringRW[(a: Int, b: Int) | (c: Int) | Page | (d: Int)]]"))
+    // in a field, the compiler replaces the message with its own
+    def checkField(errors: String)(using munit.Location) =
+      assert(errors.contains("No given instance of type ba.sake.querson.QueryStringRW[(a : Int) | (b : Int)]"), errors)
+    checkField(compileErrors("\"\".parseQueryString[(x: (a: Int) | (b: Int))]()"))
+    checkField(compileErrors("case class C(x: (a: Int) | (b: Int)) derives QueryStringRW"))
   }
 
-  test("unions of the same names, other classes and scalars are written") {
-    assertEquals(((a = "x"): (a: Int) | (a: String)).toQueryString(), "a=x")
-    assertEquals((Page(1, 2): Page | (a: Int, b: Int)).toQueryString(), "number=1&size=2")
-    assertEquals(((a = 1, b = 2): Page | (a: Int, b: Int)).toQueryString(), "a=1&b=2")
+  test("other unions are read and written") {
+    type Mixed = (a: Int, b: Int) | (c: Int) | Page | A
+    for query <- Seq("a=1&b=2", "c=1", "number=1&size=2") do
+      assertEquals(query.parseQueryString[Mixed]().toQueryString(), query)
+    for query <- Seq("a=1", "b=1") do assertEquals(query.parseQueryString[A | B]().toQueryString(), query)
     assertEquals((id = 5: Int | Boolean).toQueryString(), "id=5")
   }
+}
+
+object UnionSuite {
+  case class A(a: Int) derives QueryStringRW
+  case class B(b: Int) derives QueryStringRW
 }

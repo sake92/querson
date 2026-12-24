@@ -84,3 +84,7 @@ case object Dot extends Shape
 
 case class FilterQuery(q: String = "", filter: Option[Filter], filters: Seq[Filter], shape: Shape = Dot)
     derives QueryStringRW
+
+case class ByFirstname(firstname: String) derives QueryStringRW
+case class ByLastname(lastname: String) derives QueryStringRW
+case class OptionalLeft(left: Option[String]) derives QueryStringRW

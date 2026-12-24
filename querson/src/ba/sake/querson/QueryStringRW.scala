@@ -432,6 +432,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
   private def deriveUnion[T: Type](using Quotes): Expr[QueryStringRW[T]] = {
     import quotes.reflect.*
+    checkNamedTuples[T]
     TypeRepr.of[T].dealias match
       case OrType(left, right) =>
         left.asType match
@@ -442,11 +443,50 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
                   UnionRW[T](
                     summonInline[QueryStringRW[l]].asInstanceOf[QueryStringRW[Any]],
                     summonInline[QueryStringRW[r]].asInstanceOf[QueryStringRW[Any]],
-                    // named tuples erase to plain tuples, so `(a: X) | (b: X)` always writes the left one
+                    // named tuples erase to plain tuples: checkNamedTuples rejects those this can't tell apart
                     (value: T) => value.isInstanceOf[l @unchecked]
                   )
                 }
       case _ => report.errorAndAbort(s"Cannot derive QueryStringRW for non-union type ${Type.show[T]}")
+  }
+
+  /** Named tuples are plain tuples at runtime, so writing a union can't tell apart those with as many fields, and could
+    * use the wrong names. Reading could, by the keys, but an instance does both: rejects such unions.
+    */
+  private def checkNamedTuples[T: Type](using Quotes): Unit = {
+    import quotes.reflect.*
+
+    def members(tpe: TypeRepr): List[TypeRepr] = tpe.dealias match
+      case OrType(left, right) => members(left) ++ members(right)
+      case other               => List(other)
+
+    /* The types in a tuple type, written as `(A, B)` or `A *: B *: EmptyTuple` */
+    def elements(tuple: TypeRepr): List[TypeRepr] = tuple.dealias match
+      case AppliedType(cons, List(head, tail)) if cons.typeSymbol == TypeRepr.of[*:].typeSymbol =>
+        head :: elements(tail)
+      case AppliedType(_, args) => args
+      case _                    => Nil
+
+    /* Each named tuple, shown like "(a: Int, b: String)", with its number of fields */
+    val tuples = members(TypeRepr.of[T]).collect {
+      case tpe @ AppliedType(_, List(names, values)) if tpe <:< TypeRepr.of[AnyNamedTuple] =>
+        val fields = elements(names).zip(elements(values)).map { (name, value) =>
+          val label = name match
+            case ConstantType(StringConstant(label)) => label
+            case other                               => other.show
+          s"$label: ${value.show(using Printer.TypeReprShortCode)}"
+        }
+        fields.mkString("(", ", ", ")") -> fields.length
+    }
+    for {
+      ((left, leftSize), i) <- tuples.zipWithIndex
+      (right, rightSize) <- tuples.drop(i + 1)
+      // above 22 fields they all have the same runtime class
+      if leftSize == rightSize || (leftSize > 22 && rightSize > 22)
+    } report.errorAndAbort(
+      s"Cannot derive QueryStringRW for the union of $left and $right: named tuples with the same number of fields " +
+        "can't be told apart at runtime. Use case classes, or an enum or sealed trait."
+    )
   }
 
   // Calls the compiler-generated `Companion.<init>$default$N` method for each field with a default.
@@ -689,7 +729,7 @@ private[querson] trait LowPriorityQueryStringRWInstances {
   inline given autoderiveNamedTuple[T <: AnyNamedTuple]: QueryStringRW[T] = {
     val fieldLabels = labels[Names[T]]
     ProductRW[T](
-      ProductRW.NamedTupleName,
+      "Object",
       fieldLabels,
       instances[DropNames[T]],
       Array.fill(fieldLabels.length)(None),
@@ -710,7 +750,7 @@ private[querson] trait LowPriorityQueryStringRWInstances {
 /** A case class or named tuple, read from an object and written field by field. Errors of all fields are reported. */
 private[querson] final class ProductRW[T](
     val typeName: String,
-    private val labels: Array[String],
+    labels: Array[String],
     instances: Array[QueryStringRW[Any]],
     defaults: Array[Option[() => Any]],
     flattened: Array[Boolean],
@@ -752,12 +792,6 @@ private[querson] final class ProductRW[T](
         if others == null then List(labels(i)) else labels(i) :: others.toList
       }
     }.toSet
-
-  private[querson] def arity: Int = labels.length
-  private[querson] def sameLabels(that: ProductRW[?]): Boolean = labels.sameElements(that.labels)
-
-  /** "(firstname, lastname)", for errors */
-  private[querson] def labelsText: String = labels.mkString("(", ", ", ")")
 
   /** The name field `i` has in `obj`: its own, else the first alias there; its own when missing */
   private def presentName(obj: ObjNode, i: Int): String = {
@@ -842,12 +876,6 @@ private[querson] final class ProductRW[T](
         if flattened(i) then instances(i).matches(obj) else i != other && obj.contains(presentName(obj, i))
       }
     case _ => false
-}
-
-private[querson] object ProductRW {
-
-  /** The type name of named tuples, which have none */
-  val NamedTupleName = "Object"
 }
 
 /** A `@delimited` field: one value per key, its items joined with a separator, like `tags=a,b,c` */
@@ -1003,25 +1031,7 @@ private[querson] final class UnionRW[T](left: QueryStringRW[Any], right: QuerySt
   }
 
   def write(key: String, value: T, out: QueryStringWriter): Unit =
-    if isLeft(value) then {
-      checkWritable(value)
-      left.write(key, value, out)
-    } else right.write(key, value, out)
-
-  /** Named tuples are plain tuples at runtime, so `isLeft` holds for those of `right` with as many fields too: writing
-    * them could use the wrong names. Checked here and not when deriving, as such unions can still be read.
-    */
-  private def checkWritable(value: T): Unit = value match
-    case tuple: Tuple =>
-      for {
-        l <- UnionRW.namedTuples(left, tuple.productArity)
-        r <- UnionRW.namedTuples(right, tuple.productArity)
-        if !l.sameLabels(r)
-      } throw QuersonException(
-        s"Can't write a union of the named tuples ${l.labelsText} and ${r.labelsText}: " +
-          "they can't be told apart at runtime, use case classes or a sum type"
-      )
-    case _ => ()
+    if isLeft(value) then left.write(key, value, out) else right.write(key, value, out)
 
   override def matches(node: QueryNode): Boolean = left.matches(node) || right.matches(node)
 
@@ -1029,17 +1039,9 @@ private[querson] final class UnionRW[T](left: QueryStringRW[Any], right: QuerySt
   override def default: Option[T] = left.default.orElse(right.default).asInstanceOf[Option[T]]
 
   def typeName: String = s"${left.typeName} | ${right.typeName}"
-
-  private def members: List[QueryStringRW[Any]] = List(left, right)
 }
 
 private[querson] object UnionRW {
-
-  /** The named tuples with `arity` fields among `rw`, a member of a union, and its members if it is a union too */
-  private def namedTuples(rw: QueryStringRW[Any], arity: Int): List[ProductRW[?]] = rw match
-    case union: UnionRW[?] => union.members.flatMap(namedTuples(_, arity))
-    case p: ProductRW[?] if p.typeName == ProductRW.NamedTupleName && p.arity == arity => List(p)
-    case _                                                                             => Nil
 
   /** One error when both members rejected the value at the same path, else the errors of both */
   private def merge(left: ParseFailure, right: ParseFailure): ParseFailure =

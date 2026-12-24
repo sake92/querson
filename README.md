@@ -386,7 +386,7 @@ enum of singleton cases only, like `enum Color { case Red, Blue }`, is still wri
 
 ## Union types
 
-Scalar unions and unions of named tuples can be parsed. Use a [sum type](#sum-types) when the query says which case it
+Unions of scalars, case classes and named tuples are supported. Use a [sum type](#sum-types) when the query says which case it
 is, and a union when the case is told apart by which fields are present:
 
 ```scala
@@ -394,9 +394,12 @@ val id = Map("id" -> Seq("123"))
   .parseQueryString[(id: Int | String)]()
 // (id = 123)
 
+case class ByFirstname(firstname: String) derives QueryStringRW
+case class ByLastname(lastname: String) derives QueryStringRW
+
 val filter = Map("lastname" -> Seq("Smith"))
-  .parseQueryString[(firstname: String) | (lastname: String)]()
-// (lastname = "Smith")
+  .parseQueryString[ByFirstname | ByLastname]()
+// ByLastname("Smith")
 ```
 
 Union candidates are tried in declaration order. A case class or named tuple candidate is skipped when none of its
@@ -404,8 +407,8 @@ fields are present but a later candidate's are; ambiguous inputs use the first c
 the error names them all: `id: expected Int or Boolean like 'true', got "x"`. A missing or empty union field uses the
 default of its first candidate that has one, like `None` for `String | Option[Int]`.
 
-Named tuples are plain tuples at runtime, so a union of ones with as many fields but other names, like `filter` above,
-can be read but not written: writing it throws `QuersonException`. Use case classes or a sum type to write it.
+Named tuples are plain tuples at runtime, so ones with the same number of fields can't be told apart when written. A
+union of them, like `(firstname: String) | (lastname: String)`, is a compile error: use case classes or a sum type.
 
 ## Benchmarks
 
