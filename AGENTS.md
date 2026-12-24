@@ -32,7 +32,8 @@ deder exec -t mimaReportBinaryIssues        # check binary compatibility against
 ## Binary compatibility
 
 - Keep binary and source compatibility with the last release. Don't change or remove public signatures: adding a parameter, even one with a default, removes the old method from the bytecode. Add an overload instead and keep the old one as a `@deprecated` forwarder. See the [binary compatibility guide](https://github.com/jatcwang/binary-compatibility-guide) for which changes are safe (e.g. case classes, traits, sealed hierarchies). `@unroll` would generate those forwarders automatically, but neither version is usable yet: the [com-lihaoyi/unroll](https://github.com/com-lihaoyi/unroll) compiler plugin has no build for Scala 3.9.0, and the built-in `scala.annotation.unroll` is still experimental in Scala 3.9 (SIP-61), so using it would make Querson's API experimental for its users.
-- Check with MiMa after changing public API: `deder exec -t mimaReportBinaryIssues` (every platform). CI reports problems as warnings without failing. Bump `previousVersions` in the `mima` plugin in `deder.pkl` after each release.
+- Check with MiMa after changing public API: `deder exec -t mimaReportBinaryIssues` (every platform). CI reports problems as warnings without failing. Bump `quersonPrevious` in `deder.pkl` after each release.
+- MiMa skips `private[querson]` members, but derived instances in users' bytecode call them (`ProductRW`'s constructor, `enumRW`). `deder exec -m bincompat-test -t test` runs fixtures compiled against the last release with the current code: when a signature used by derivation changes, keep the old one as an overload.
 - When a change can't stay compatible, say so to the user before making it: what breaks, why, and what MiMa reports. Never add a `ProblemFilter` to silence MiMa unless the user has approved that break; such breaks go under `## ⚠️ Breaking changes` in the release notes.
 
 ## Benchmarks

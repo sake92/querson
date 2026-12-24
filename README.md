@@ -276,6 +276,36 @@ itself is used only when none of its fields are present. `@flatten` nests, and w
 The flattened type must be a case class that derives `QueryStringRW`. Two fields reading the same key, and a class
 flattened into itself, are compile errors. Named tuple fields can't be annotated, so `@flatten` is for case classes.
 
+## Aliases
+
+`@aliases` lists other names a field is read from, like the ones it had before a rename, so old links keep working.
+Only the Scala name is written:
+
+```scala
+case class SearchParams(@aliases("query") q: String, @aliases("p") page: Int = 1) derives QueryStringRW
+
+"query=scala&p=2".parseQueryString[SearchParams]()
+// SearchParams("scala", 2)
+
+SearchParams("scala", 2).toQueryString()
+// q=scala&page=2
+```
+
+It works the same on the cases of enums and sum types:
+
+```scala
+enum Sort derives QueryStringRW:
+  @aliases("date", "created") case Newest
+  case Price
+
+"sort=date".parseQueryString[(sort: Sort)]()
+// (sort = Newest)
+```
+
+A query with more than one name of the same field is an error (`p: same param as "page", expected only one of them`).
+Aliases must be string literals, and a name read by two fields or two cases is a compile error. `@flatten` and `@other`
+fields have no key of their own, so they can't have aliases; the fields of a flattened class can.
+
 ## Other params
 
 An `@other` field of type `Map[String, Seq[String]]` collects the params that no other field reads, and writes them
@@ -348,7 +378,12 @@ val filter = Map("lastname" -> Seq("Smith"))
 ```
 
 Union candidates are tried in declaration order. A case class or named tuple candidate is skipped when none of its
-fields are present but a later candidate's are; ambiguous inputs use the first candidate that parses.
+fields are present but a later candidate's are; ambiguous inputs use the first candidate that parses. When none does,
+the error names them all: `id: expected Int or Boolean like 'true', got "x"`. A missing or empty union field uses the
+default of its first candidate that has one, like `None` for `String | Option[Int]`.
+
+Named tuples are plain tuples at runtime, so a union of ones with as many fields but other names, like `filter` above,
+can be read but not written: writing it throws `QuersonException`. Use case classes or a sum type to write it.
 
 ## Benchmarks
 

@@ -26,7 +26,7 @@ private[querson] object QueryNode {
     case _: ObjNode => false
 
   private def isFlatKey(key: String): Boolean =
-    key.nonEmpty && key.forall(KeyScanner.isNameChar) && KeyScanner.index(key) == KeyScanner.NotAnIndex
+    KeyScanner.isFieldName(key)
 }
 
 private[querson] final class ValueNode(val value: String) extends QueryNode

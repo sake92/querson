@@ -111,6 +111,11 @@ final class other extends scala.annotation.StaticAnnotation
 /** The key holding the case name of a sum type with fields, instead of `@type`: `@discriminator("kind") enum Filter` */
 final class discriminator(name: String) extends scala.annotation.StaticAnnotation
 
+/** Other names read for a case class field, or for a case of an enum or sum type, like the ones it had before a rename:
+  * `@aliases("p") page: Int` reads `page=2` and `p=2`. Only the Scala name is written. They must be string literals.
+  */
+final class aliases(names: String*) extends scala.annotation.StaticAnnotation
+
 /* exceptions */
 
 /** Querson's exceptions have no stack trace: it would point into Querson, not at the cause, which the message names.

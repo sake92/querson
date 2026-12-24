@@ -240,7 +240,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
 
     /** `k`, checked to read back as the same name, not as an index or more segments */
     private def mapKey(k: String): String =
-      if k.isEmpty || !k.forall(KeyScanner.isNameChar) || KeyScanner.index(k) != KeyScanner.NotAnIndex then
+      if !KeyScanner.isFieldName(k) then
         throw QuersonException(
           s"Map key ${quoted(k)} can't be read back: " +
             "it must not be empty, a number, or contain '.', '[', ']' or whitespace"
@@ -291,15 +291,19 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           flattenedFields[T],
           delimiters[T],
           otherField[T],
+          fieldAliases[T],
           args => p.fromProduct(Tuple.fromArray(args))
         )
       case s: Mirror.SumOf[T] =>
         inline if allSingletons[s.MirroredElemTypes] then
-          enumRW[T](
-            constValue[s.MirroredLabel],
-            labels[s.MirroredElemLabels],
-            singletons[s.MirroredElemTypes, T],
-            s.ordinal
+          AliasedEnumRW.of(
+            enumRW[T](
+              constValue[s.MirroredLabel],
+              labels[s.MirroredElemLabels],
+              singletons[s.MirroredElemTypes, T],
+              s.ordinal
+            ),
+            caseAliases[T]
           )
         else
           SumRW[T](
@@ -307,6 +311,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
             discriminatorKey[T],
             labels[s.MirroredElemLabels],
             caseInstances[s.MirroredElemTypes],
+            caseAliases[T],
             s.ordinal
           )
 
@@ -359,6 +364,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           flattenedFields[E],
           delimiters[E],
           otherField[E],
+          fieldAliases[E],
           args => m.fromProduct(Tuple.fromArray(args))
         ).asInstanceOf[QueryStringRW[Any]]
       case _ => error("Cannot derive QueryStringRW for a nested sealed type, only for case classes and singletons")
@@ -379,7 +385,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
           case Apply(_, List(Literal(StringConstant(key))))              => key
           case Apply(_, List(NamedArg(_, Literal(StringConstant(key))))) => key
           case _ => report.errorAndAbort(s"@discriminator needs a constant key: ${sum.name}")
-    if key.isEmpty || !key.forall(KeyScanner.isNameChar) || KeyScanner.index(key) != KeyScanner.NotAnIndex then
+    if !KeyScanner.isFieldName(key) then
       report.errorAndAbort(s"@discriminator key ${quoted(key)} of ${sum.name} must be a name, without '.', '[', ']'")
 
     def check(tpe: TypeRepr, location: String): Unit = {
@@ -389,7 +395,9 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
         if param.hasAnnotation(TypeRepr.of[flatten].typeSymbol) then {
           val field = cls.caseFields.find(_.name == param.name).getOrElse(param)
           check(tpe.memberType(field).widenTermRefByName.dealias, fieldLocation)
-        } else if param.name == key && !param.hasAnnotation(TypeRepr.of[other].typeSymbol) then
+        } else if (param.name :: AliasNames.ofField(param, fieldLocation)).contains(key) &&
+          !param.hasAnnotation(TypeRepr.of[other].typeSymbol)
+        then
           report.errorAndAbort(s"Discriminator '$key' of ${sum.name} clashes with the field $fieldLocation")
       }
     }
@@ -488,7 +496,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
             report.errorAndAbort(s"@flatten requires a case class: $fieldLocation")
           if ancestors.contains(fieldCls) then report.errorAndAbort(s"Recursive @flatten at $fieldLocation")
           keys(fieldTpe, fieldLocation, ancestors + fieldCls)
-        } else List(param.name -> fieldLocation)
+        } else (param.name :: AliasNames.ofField(param, fieldLocation)).map(_ -> fieldLocation)
       }
     }
 
@@ -500,6 +508,50 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     }
     val flags = params(cls).map(param => Expr(param.hasAnnotation(flattenAnnotation)))
     '{ Array(${ Varargs(flags) }*) }
+  }
+
+  /** The aliases of each field, or null. Checks at compile time that a `@flatten` or `@other` field has none; that they
+    * don't clash with other keys is checked in [[flattenedFields]].
+    */
+  private inline def fieldAliases[T]: Array[Array[String] | Null] = ${ fieldAliasesExpr[T] }
+
+  private def fieldAliasesExpr[T: Type](using Quotes): Expr[Array[Array[String] | Null]] = {
+    import quotes.reflect.*
+    val cls = TypeRepr.of[T].dealias.typeSymbol
+    val names = cls.primaryConstructor.paramSymss.flatten.filter(_.isTerm).map { param =>
+      val location = s"${cls.name}.${param.name}"
+      AliasNames.ofField(param, location) match
+        case Nil => '{ null }
+        case found =>
+          if param.hasAnnotation(TypeRepr.of[flatten].typeSymbol) then
+            report.errorAndAbort(s"Cannot combine @flatten and @aliases on $location")
+          if param.hasAnnotation(TypeRepr.of[other].typeSymbol) then
+            report.errorAndAbort(s"Cannot combine @other and @aliases on $location")
+          '{ Array[String](${ Varargs(found.map(Expr(_))) }*) }
+    }
+    '{ Array[Array[String] | Null](${ Varargs(names) }*) }
+  }
+
+  /** The case name of each alias of an enum's or sum type's cases. Checks at compile time that no two cases share one.
+    */
+  private inline def caseAliases[T]: Map[String, String] = ${ caseAliasesExpr[T] }
+
+  private def caseAliasesExpr[T: Type](using Quotes): Expr[Map[String, String]] = {
+    import quotes.reflect.*
+    val sum = TypeRepr.of[T].dealias.typeSymbol
+    val cases = sum.children.map { child =>
+      val name = child.name.stripSuffix("$")
+      name -> AliasNames.of(List(child, child.moduleClass, child.companionModule), name, s"${sum.name}.$name")
+    }
+    cases.flatMap((name, aliases) => (name :: aliases).map(_ -> name)).groupBy(_._1).toList.sortBy(_._1).foreach {
+      (read, names) =>
+        if names.length > 1 then
+          report.errorAndAbort(
+            s"Name '$read' is read by more than one case of ${sum.name}: ${names.map(_._2).mkString(", ")}"
+          )
+    }
+    val pairs = cases.flatMap((name, aliases) => aliases.map(alias => Expr(alias -> name)))
+    '{ Map[String, String](${ Varargs(pairs) }*) }
   }
 
   /** The separator of each `@delimited` field, or null. Checks at compile time that it is a non-empty constant, on a
@@ -607,7 +659,7 @@ private[querson] trait LowPriorityQueryStringRWInstances {
   inline given autoderiveNamedTuple[T <: AnyNamedTuple]: QueryStringRW[T] = {
     val fieldLabels = labels[Names[T]]
     ProductRW[T](
-      "Object",
+      ProductRW.NamedTupleName,
       fieldLabels,
       instances[DropNames[T]],
       Array.fill(fieldLabels.length)(None),
@@ -628,22 +680,67 @@ private[querson] trait LowPriorityQueryStringRWInstances {
 /** A case class or named tuple, read from an object and written field by field. Errors of all fields are reported. */
 private[querson] final class ProductRW[T](
     val typeName: String,
-    labels: Array[String],
+    private val labels: Array[String],
     instances: Array[QueryStringRW[Any]],
     defaults: Array[Option[() => Any]],
     flattened: Array[Boolean],
     delimiters: Array[String | Null],
     other: Int,
+    aliases: Array[Array[String] | Null],
     construct: Array[Any] => T
 ) extends QueryStringRW[T] {
+
+  /** Without aliases. Also called by instances derived with Querson 0.26: keep the signature. */
+  def this(
+      typeName: String,
+      labels: Array[String],
+      instances: Array[QueryStringRW[Any]],
+      defaults: Array[Option[() => Any]],
+      flattened: Array[Boolean],
+      delimiters: Array[String | Null],
+      other: Int,
+      construct: Array[Any] => T
+  ) = this(
+    typeName,
+    labels,
+    instances,
+    defaults,
+    flattened,
+    delimiters,
+    other,
+    Array.fill[Array[String] | Null](labels.length)(null),
+    construct
+  )
 
   /** The names this class reads from its object, its flattened fields' included */
   private[querson] lazy val knownNames: Set[String] =
     labels.indices.iterator.flatMap { i =>
       if flattened(i) then instances(i).asInstanceOf[ProductRW[?]].knownNames
       else if i == other then Nil
-      else List(labels(i))
+      else {
+        val others = aliases(i)
+        if others == null then List(labels(i)) else labels(i) :: others.toList
+      }
     }.toSet
+
+  private[querson] def arity: Int = labels.length
+  private[querson] def sameLabels(that: ProductRW[?]): Boolean = labels.sameElements(that.labels)
+
+  /** "(firstname, lastname)", for errors */
+  private[querson] def labelsText: String = labels.mkString("(", ", ", ")")
+
+  /** The name field `i` has in `obj`: its own, else the first alias there; its own when missing */
+  private def presentName(obj: ObjNode, i: Int): String = {
+    val label = labels(i)
+    val others = aliases(i)
+    if others == null || obj.contains(label) then label else others.find(obj.contains).getOrElse(label)
+  }
+
+  /** Another name of field `i` in `obj` than `name`, or null */
+  private def repeatedName(obj: ObjNode, i: Int, name: String): String | Null = {
+    val others = aliases(i)
+    if others == null then null else others.find(alias => alias != name && obj.contains(alias)).orNull
+  }
 
   flattened.indices.foreach { i =>
     if flattened(i) && !instances(i).isInstanceOf[ProductRW[?]] then
@@ -656,8 +753,10 @@ private[querson] final class ProductRW[T](
       var errors: ParseErrors | Null = null
       var i = 0
       while i < labels.length && (errors == null || !errors.full) do {
-        val label = labels(i)
-        def keyPath = if path.isEmpty then label else s"$path.$label"
+        val label = presentName(obj, i)
+        val repeated = repeatedName(obj, i, label)
+        def pathOf(name: String) = if path.isEmpty then name else s"$path.$name"
+        def keyPath = pathOf(label)
         val field =
           if flattened(i) || i == other then null
           else {
@@ -666,7 +765,9 @@ private[querson] final class ProductRW[T](
             if values == null || separator == null then values else DelimitedValues.split(values, separator)
           }
         val value: Any | ParseFailure =
-          if i == other then OtherKeys.read(obj, knownNames)
+          if repeated != null then
+            ParseFailure(pathOf(repeated), s"same param as ${QueryStringRW.quoted(label)}, expected only one of them")
+          else if i == other then OtherKeys.read(obj, knownNames)
           else if flattened(i) then
             // reads its fields from this object; its own default only when none of them are here
             defaults(i) match
@@ -708,9 +809,15 @@ private[querson] final class ProductRW[T](
   override def matches(node: QueryNode): Boolean = node match
     case obj: ObjNode =>
       labels.indices.exists { i =>
-        if flattened(i) then instances(i).matches(obj) else i != other && obj.contains(labels(i))
+        if flattened(i) then instances(i).matches(obj) else i != other && obj.contains(presentName(obj, i))
       }
     case _ => false
+}
+
+private[querson] object ProductRW {
+
+  /** The type name of named tuples, which have none */
+  val NamedTupleName = "Object"
 }
 
 /** A `@delimited` field: one value per key, its items joined with a separator, like `tags=a,b,c` */
@@ -801,10 +908,21 @@ private[querson] final class SumRW[T](
     key: String,
     labels: Array[String],
     cases: Array[QueryStringRW[Any]],
+    caseAliases: Map[String, String],
     ordinal: T => Int
 ) extends QueryStringRW[T] {
 
-  private val caseRW = QueryStringRW.enumRW[Int](typeName, labels, labels.indices.toList, identity)
+  /** Without aliases. Called by instances derived with Querson 0.26: keep the signature. */
+  def this(
+      typeName: String,
+      key: String,
+      labels: Array[String],
+      cases: Array[QueryStringRW[Any]],
+      ordinal: T => Int
+  ) = this(typeName, key, labels, cases, Map.empty, ordinal)
+
+  private val caseRW =
+    AliasedEnumRW.of(QueryStringRW.enumRW[Int](typeName, labels, labels.indices.toList, identity), caseAliases)
 
   def parse(path: String, node: QueryNode): T | ParseFailure = node match
     case obj: ObjNode =>
@@ -839,19 +957,81 @@ private[querson] final class SingletonCaseRW(value: Any) extends QueryStringRW[A
 private[querson] final class UnionRW[T](left: QueryStringRW[Any], right: QueryStringRW[Any], isLeft: T => Boolean)
     extends QueryStringRW[T] {
 
-  def parse(path: String, node: QueryNode): T | ParseFailure =
-    if !left.matches(node) && right.matches(node) then right.parse(path, node).asInstanceOf[T | ParseFailure]
+  def parse(path: String, node: QueryNode): T | ParseFailure = {
+    val leftMatches = left.matches(node)
+    val rightMatches = right.matches(node)
+    if !leftMatches && rightMatches then right.parse(path, node).asInstanceOf[T | ParseFailure]
     else
       left.parse(path, node) match
-        case _: ParseFailure => right.parse(path, node).asInstanceOf[T | ParseFailure]
-        case value           => value.asInstanceOf[T]
+        case leftFailure: ParseFailure =>
+          right.parse(path, node) match
+            case rightFailure: ParseFailure =>
+              if leftMatches && !rightMatches then leftFailure else UnionRW.merge(leftFailure, rightFailure)
+            case value => value.asInstanceOf[T]
+        case value => value.asInstanceOf[T]
+  }
 
   def write(key: String, value: T, out: QueryStringWriter): Unit =
-    if isLeft(value) then left.write(key, value, out) else right.write(key, value, out)
+    if isLeft(value) then {
+      checkWritable(value)
+      left.write(key, value, out)
+    } else right.write(key, value, out)
+
+  /** Named tuples are plain tuples at runtime, so `isLeft` holds for those of `right` with as many fields too: writing
+    * them could use the wrong names. Checked here and not when deriving, as such unions can still be read.
+    */
+  private def checkWritable(value: T): Unit = value match
+    case tuple: Tuple =>
+      for {
+        l <- UnionRW.namedTuples(left, tuple.productArity)
+        r <- UnionRW.namedTuples(right, tuple.productArity)
+        if !l.sameLabels(r)
+      } throw QuersonException(
+        s"Can't write a union of the named tuples ${l.labelsText} and ${r.labelsText}: " +
+          "they can't be told apart at runtime, use case classes or a sum type"
+      )
+    case _ => ()
 
   override def matches(node: QueryNode): Boolean = left.matches(node) || right.matches(node)
 
+  /** Of the leftmost member that has one, as members are tried in order */
+  override def default: Option[T] = left.default.orElse(right.default).asInstanceOf[Option[T]]
+
   def typeName: String = s"${left.typeName} | ${right.typeName}"
+
+  private def members: List[QueryStringRW[Any]] = List(left, right)
+}
+
+private[querson] object UnionRW {
+
+  /** The named tuples with `arity` fields among `rw`, a member of a union, and its members if it is a union too */
+  private def namedTuples(rw: QueryStringRW[Any], arity: Int): List[ProductRW[?]] = rw match
+    case union: UnionRW[?] => union.members.flatMap(namedTuples(_, arity))
+    case p: ProductRW[?] if p.typeName == ProductRW.NamedTupleName && p.arity == arity => List(p)
+    case _                                                                             => Nil
+
+  /** One error when both members rejected the value at the same path, else the errors of both */
+  private def merge(left: ParseFailure, right: ParseFailure): ParseFailure =
+    (left.errors, right.errors) match
+      case (Seq(l), Seq(r)) if l.path == r.path => ParseFailure(Seq(l.copy(msg = mergeMessages(l.msg, r.msg))))
+      case (ls, rs) => ParseFailure((ls ++ rs.filterNot(ls.contains)).take(ParseErrors.MaxErrors))
+
+  /** `expected Int, got "x"` and `expected Boolean, got "x"` are `expected Int or Boolean, got "x"` */
+  private def mergeMessages(left: String, right: String): String = {
+    val Expected = "expected "
+    val (leftExpected, leftGot) = splitGot(left)
+    val (rightExpected, rightGot) = splitGot(right)
+    if left == right then left
+    else if leftGot == rightGot && leftExpected.startsWith(Expected) && rightExpected.startsWith(Expected) then
+      s"$leftExpected or ${rightExpected.stripPrefix(Expected)}$leftGot"
+    else s"$left, or $right"
+  }
+
+  /** The message before and from its first `, got ` */
+  private def splitGot(msg: String): (String, String) =
+    msg.indexOf(", got ") match
+      case -1 => (msg, "")
+      case i  => msg.splitAt(i)
 }
 
 /** A type written with `toString` and read from one value with `read`; `None` is reported as "expected <name>" */

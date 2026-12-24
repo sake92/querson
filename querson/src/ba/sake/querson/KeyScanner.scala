@@ -58,6 +58,10 @@ private[querson] object KeyScanner {
       else NotAnIndex
     }
 
+  /** Whether `name` is one segment that reads back as the same name, not as an index */
+  def isFieldName(name: String): Boolean =
+    name.nonEmpty && name.forall(isNameChar) && index(name) == NotAnIndex
+
   /** All segments of a key at once */
   def segments(key: String): Seq[String] = {
     val scanner = KeyScanner(key)
