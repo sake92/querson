@@ -138,13 +138,17 @@ Querson reads and writes:
 - `String`, `Boolean`, `Int`, `Long`, `Short`, `Byte`, `Double`, `Float`
 - `BigInt`, `BigDecimal` (at most 1000 characters)
 - `UUID`, `URI`
-- `Instant`, `OffsetDateTime`, `ZoneOffset`, `LocalDate`, `LocalDateTime`, `LocalTime`
-- `Year`, `YearMonth`, `Month`, `DayOfWeek` (`Month` and `DayOfWeek` by name, like `JANUARY` and `MONDAY`)
+- `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDateTime`, `LocalDate`, `LocalTime`, `OffsetTime`
+- `ZoneId`, `ZoneOffset`
+- `Year`, `YearMonth`, `MonthDay`, `Month`, `DayOfWeek` (`Month` and `DayOfWeek` by name, like `JANUARY` and `MONDAY`)
 - `Duration`, `Period`
 - `Option[T]`, `Seq[T]`, `List[T]`, `Vector[T]`, `Set[T]`, `Map[String, V]`
 - enums of singleton cases, by case name (`color=Red`), and singleton literal types
 - case classes and named tuples, [sum types](#sum-types) (enums and sealed traits with fields), and
   [unions](#union-types)
+
+On Scala.js and Scala Native, `ZoneId` and `ZonedDateTime` read region IDs like `Europe/Paris` only with the time zone
+database, which Querson doesn't pull in because of its size. Add `io.github.cquiroz::scala-java-time-tzdb` to your app.
 
 ## Custom types
 
@@ -305,6 +309,24 @@ enum Sort derives QueryStringRW:
 A query with more than one name of the same field is an error (`p: same param as "page", expected only one of them`).
 Aliases must be string literals, and a name read by two fields or two cases is a compile error. `@flatten` and `@other`
 fields have no key of their own, so they can't have aliases; the fields of a flattened class can.
+
+## Fallback cases
+
+An unknown case name is an error, unless one case is marked `@fallback`. Use it where a mistyped or outdated value
+shouldn't fail the whole request:
+
+```scala
+enum Sort derives QueryStringRW:
+  @fallback case Newest
+  case Price
+
+"sort=bogus".parseQueryString[(sort: Sort)]()
+// (sort = Newest)
+```
+
+It works for sum types too: an unknown `@type` reads as the fallback case, whose fields are read as usual. The unknown
+name is not kept. A missing param is not unknown: it still uses its default, or is reported as `missing`. Only one case
+can be the fallback.
 
 ## Other params
 

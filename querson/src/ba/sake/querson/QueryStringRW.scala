@@ -148,6 +148,15 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     str => Try(OffsetDateTime.parse(str)).toOption
   )
   given QueryStringRW[ZoneOffset] = FromStringRW("ZoneOffset", "+01:00", str => Try(ZoneOffset.of(str)).toOption)
+  given QueryStringRW[OffsetTime] =
+    FromStringRW("OffsetTime", "10:15:30+01:00", str => Try(OffsetTime.parse(str)).toOption)
+  given QueryStringRW[ZonedDateTime] = FromStringRW(
+    "ZonedDateTime",
+    "2024-01-31T10:15:30+01:00[Europe/Paris]",
+    str => Try(ZonedDateTime.parse(str)).toOption
+  )
+  given QueryStringRW[ZoneId] = FromStringRW("ZoneId", "Europe/Paris", str => Try(ZoneId.of(str)).toOption)
+  given QueryStringRW[MonthDay] = FromStringRW("MonthDay", "--01-31", str => Try(MonthDay.parse(str)).toOption)
   given QueryStringRW[YearMonth] = FromStringRW("YearMonth", "2024-01", str => Try(YearMonth.parse(str)).toOption)
   given QueryStringRW[Year] = FromStringRW("Year", "2024", str => Try(Year.parse(str)).toOption)
   given QueryStringRW[DayOfWeek] =
@@ -296,14 +305,15 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
         )
       case s: Mirror.SumOf[T] =>
         inline if allSingletons[s.MirroredElemTypes] then
-          AliasedEnumRW.of(
+          CaseNamesRW.of(
             enumRW[T](
               constValue[s.MirroredLabel],
               labels[s.MirroredElemLabels],
               singletons[s.MirroredElemTypes, T],
               s.ordinal
             ),
-            caseAliases[T]
+            caseAliases[T],
+            fallbackCase[T]
           )
         else
           SumRW[T](
@@ -312,6 +322,7 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
             labels[s.MirroredElemLabels],
             caseInstances[s.MirroredElemTypes],
             caseAliases[T],
+            fallbackCase[T],
             s.ordinal
           )
 
@@ -520,6 +531,8 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     val cls = TypeRepr.of[T].dealias.typeSymbol
     val names = cls.primaryConstructor.paramSymss.flatten.filter(_.isTerm).map { param =>
       val location = s"${cls.name}.${param.name}"
+      if param.hasAnnotation(TypeRepr.of[fallback].typeSymbol) then
+        report.errorAndAbort(s"@fallback goes on a case of an enum or sum type, not on a field: $location")
       AliasNames.ofField(param, location) match
         case Nil => '{ null }
         case found =>
@@ -552,6 +565,23 @@ object QueryStringRW extends LowPriorityQueryStringRWInstances {
     }
     val pairs = cases.flatMap((name, aliases) => aliases.map(alias => Expr(alias -> name)))
     '{ Map[String, String](${ Varargs(pairs) }*) }
+  }
+
+  /** The name of the `@fallback` case of an enum or sum type, or null. Checks at compile time that there is at most one.
+    */
+  private inline def fallbackCase[T]: String | Null = ${ fallbackCaseExpr[T] }
+
+  private def fallbackCaseExpr[T: Type](using Quotes): Expr[String | Null] = {
+    import quotes.reflect.*
+    val annotation = TypeRepr.of[fallback].typeSymbol
+    val sum = TypeRepr.of[T].dealias.typeSymbol
+    val names = sum.children
+      .filter(c => List(c, c.moduleClass, c.companionModule).exists(s => !s.isNoSymbol && s.hasAnnotation(annotation)))
+      .map(_.name.stripSuffix("$"))
+    names match
+      case Nil        => '{ null }
+      case List(name) => Expr(name)
+      case _ => report.errorAndAbort(s"Only one @fallback case is allowed in ${sum.name}: ${names.mkString(", ")}")
   }
 
   /** The separator of each `@delimited` field, or null. Checks at compile time that it is a non-empty constant, on a
@@ -909,20 +939,21 @@ private[querson] final class SumRW[T](
     labels: Array[String],
     cases: Array[QueryStringRW[Any]],
     caseAliases: Map[String, String],
+    fallback: String | Null,
     ordinal: T => Int
 ) extends QueryStringRW[T] {
 
-  /** Without aliases. Called by instances derived with Querson 0.26: keep the signature. */
+  /** Without aliases and fallback. Called by instances derived with Querson 0.26: keep the signature. */
   def this(
       typeName: String,
       key: String,
       labels: Array[String],
       cases: Array[QueryStringRW[Any]],
       ordinal: T => Int
-  ) = this(typeName, key, labels, cases, Map.empty, ordinal)
+  ) = this(typeName, key, labels, cases, Map.empty, null, ordinal)
 
   private val caseRW =
-    AliasedEnumRW.of(QueryStringRW.enumRW[Int](typeName, labels, labels.indices.toList, identity), caseAliases)
+    CaseNamesRW.of(QueryStringRW.enumRW[Int](typeName, labels, labels.indices.toList, identity), caseAliases, fallback)
 
   def parse(path: String, node: QueryNode): T | ParseFailure = node match
     case obj: ObjNode =>

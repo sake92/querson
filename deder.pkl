@@ -101,6 +101,11 @@ local const javaTime = new Mixin {
   deps { "io.github.cquiroz::scala-java-time::\(versions.scalaJavaTime)" }
 }
 
+// Region IDs like Europe/Paris need the time zone database on JS and Native. It is large, so users add it themselves.
+local const timeZones = new Mixin {
+  deps { "io.github.cquiroz::scala-java-time-tzdb::\(versions.scalaJavaTime)" }
+}
+
 local const quersonModules =
   new CreateCrossModules {
     root = "querson"
@@ -111,11 +116,11 @@ local const quersonModules =
     jsTemplate = (template.asJs() |> javaTime) {
       scalaJsVersion = versions.scalaJs
     }
-    jsTestTemplate = jsTemplate.asTest() |> testSettings
+    jsTestTemplate = jsTemplate.asTest() |> testSettings |> timeZones
     nativeTemplate = (template.asNative() |> javaTime) {
       scalaNativeVersion = versions.scalaNative
     }
-    nativeTestTemplate = nativeTemplate.asTest() |> testSettings
+    nativeTestTemplate = nativeTemplate.asTest() |> testSettings |> timeZones
   }.get
 
 // One set of benchmark sources (benchmarks/src), run on the JVM, Scala.js and Scala Native.

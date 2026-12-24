@@ -116,6 +116,12 @@ final class discriminator(name: String) extends scala.annotation.StaticAnnotatio
   */
 final class aliases(names: String*) extends scala.annotation.StaticAnnotation
 
+/** The case of an enum or sum type that unknown case names are read as, instead of an error: with
+  * `enum Sort { @fallback case Newest; case Price }`, `sort=bogus` reads as `Newest`. At most one per type. A missing
+  * param is still missing.
+  */
+final class fallback extends scala.annotation.StaticAnnotation
+
 /* exceptions */
 
 /** Querson's exceptions have no stack trace: it would point into Querson, not at the cause, which the message names.

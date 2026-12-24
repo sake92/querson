@@ -42,8 +42,14 @@ private[querson] object AliasNames {
   }
 }
 
-/** The simple enum `inner`, also reading its cases by their aliases. `labels` has the case name of each alias. */
-private[querson] final class AliasedEnumRW[T](inner: QueryStringRW[T], labels: Map[String, String])
+/** The simple enum `inner`, also reading its cases by their aliases, and any other name as the `fallback` case.
+  *
+  * @param labels
+  *   The case name of each alias
+  * @param fallback
+  *   The name of the `@fallback` case, or null
+  */
+private[querson] final class CaseNamesRW[T](inner: QueryStringRW[T], labels: Map[String, String], fallback: String | Null)
     extends QueryStringRW[T] {
 
   def parse(path: String, node: QueryNode): T | ParseFailure = {
@@ -51,15 +57,19 @@ private[querson] final class AliasedEnumRW[T](inner: QueryStringRW[T], labels: M
       case v: ValueNode                => v.value
       case s: SeqNode if s.length == 1 => s.valueAt(0)
       case _                           => null
-    val label = if value == null then null else labels.getOrElse(value, null)
-    inner.parse(path, if label == null then node else ValueNode(label))
+    if value == null then inner.parse(path, node)
+    else
+      inner.parse(path, ValueNode(labels.getOrElse(value, value))) match
+        // one simple value is rejected only when it isn't the name of a case
+        case _: ParseFailure if fallback != null => inner.parse(path, ValueNode(fallback))
+        case result                              => result
   }
 
   def write(key: String, value: T, out: QueryStringWriter): Unit = inner.write(key, value, out)
   def typeName: String = inner.typeName
 }
 
-private[querson] object AliasedEnumRW {
-  def of[T](inner: QueryStringRW[T], labels: Map[String, String]): QueryStringRW[T] =
-    if labels.isEmpty then inner else new AliasedEnumRW(inner, labels)
+private[querson] object CaseNamesRW {
+  def of[T](inner: QueryStringRW[T], labels: Map[String, String], fallback: String | Null): QueryStringRW[T] =
+    if labels.isEmpty && fallback == null then inner else new CaseNamesRW(inner, labels, fallback)
 }
