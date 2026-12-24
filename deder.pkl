@@ -11,6 +11,8 @@ local const versions = new {
   munit = "1.3.6"
   microbench = "1.0.1"
   dederPlugins = "0.7.1-SNAPSHOT"
+  // The last release: the baseline for MiMa and bincompat-test. Bump after each release.
+  quersonPrevious = "0.26.0"
 }
 
 // SMH runs the same JMH-style benchmarks on the JVM, Scala.js and Scala Native.
@@ -32,15 +34,7 @@ local const mima = new MiMa.MimaPlugin {
   version = versions.dederPlugins
   config {
     defaults {
-      previousVersions { "0.25.0" }
-      // Approved break in 0.26.0: Config was replaced by WriteOptions.
-      backwardIssueFilters {
-        ["0.25.0"] {
-          new MiMa.ProblemFilter { problem = "MissingClassProblem"; name = "ba.sake.querson.Config*" }
-          new MiMa.ProblemFilter { problem = "IncompatibleMethTypeProblem"; name = "ba.sake.querson.package#package.toQueryString*" }
-          new MiMa.ProblemFilter { problem = "IncompatibleResultTypeProblem"; name = "ba.sake.querson.package#package.toQueryString*$default$3" }
-        }
-      }
+      previousVersions { versions.quersonPrevious }
     }
   }
 }
@@ -144,8 +138,31 @@ local const benchmarkModules =
     }
   }.get
 
+// Binary compatibility of code that users compiled against the last release, which MiMa can't fully check: derived
+// instances call Querson's package-private internals. bincompat-fixtures is compiled against the release alone
+// (compile-only, so it stays off the runtime classpath); bincompat-test runs it with the current Querson.
+// deder exec -m bincompat-test -t test
+local const bincompatFixtures = (baseTemplate) {
+  id = "bincompat-fixtures"
+  root = "bincompat/fixtures"
+  compileOnlyDeps {
+    "ba.sake::querson::\(versions.quersonPrevious)"
+  }
+}
+
+local const bincompatTest = (baseTemplate.asTest() |> testSettings) {
+  id = "bincompat-test"
+  root = "bincompat/test"
+  moduleDeps {
+    bincompatFixtures
+    quersonModules.jvm
+  }
+}
+
 modules {
   ...quersonModules.all
+  bincompatFixtures
+  bincompatTest
   benchmarkModules.jvm
   benchmarkModules.js
   benchmarkModules.native

@@ -342,9 +342,9 @@ val id = Map("id" -> Seq("123"))
   .parseQueryString[(id: Int | String)]()
 // (id = 123)
 
-val filter = Map("lastname" -> Seq("Hrnjica"))
+val filter = Map("lastname" -> Seq("Smith"))
   .parseQueryString[(firstname: String) | (lastname: String)]()
-// (lastname = "Hrnjica")
+// (lastname = "Smith")
 ```
 
 Union candidates are tried in declaration order. A case class or named tuple candidate is skipped when none of its

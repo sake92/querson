@@ -406,8 +406,8 @@ class QueryStringParseSuite extends munit.FunSuite {
     locally { // combining named tuples with a union
        val res1 = Map("firstname" -> Seq("Mujo")).parseQueryString[(firstname: String) | (lastname: String)]()
        assertEquals(res1, (firstname = "Mujo"))
-       val res2 = Map("lastname" -> Seq("Hrnjica")).parseQueryString[(firstname: String) | (lastname: String)]()
-       assertEquals(res2, (lastname = "Hrnjica"))
+       val res2 = Map("lastname" -> Seq("Smith")).parseQueryString[(firstname: String) | (lastname: String)]()
+       assertEquals(res2, (lastname = "Smith"))
     }
     locally {
       val res = Map("right" -> Seq("value")).parseQueryString[(left: Option[String]) | (right: String)]()
